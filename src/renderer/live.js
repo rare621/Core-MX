@@ -511,10 +511,12 @@ function friendGearSummary(items) {
   const queued = files.filter((it) => it.state === 'ready' || it.state === 'page').length;
   // v30: gear comes only from its MXB Mods download. Without one (or an older version) it can't come.
   const noLink = files.filter((it) => it.state === 'nolink' || it.state === 'outdated').length;
+  const waits = files.filter((it) => it.state === 'waitsfor').length;
   const attention = files.filter((it) => ['failed', 'linkfailed', 'name-taken', 'skipped'].includes(it.state)).length;
   const count = `${got} of ${files.length} files synced`;
   return { got, queued, attention: attention + noLink, complete: got === files.length,
     text: queued ? `${queued} installing from MXB Mods · ${count}`
+      : waits ? `${waits} waiting for a bike or model you don't have yet · ${count}`
       : noLink ? `${noLink} file${noLink === 1 ? '' : 's'} they need to reinstall through CoreMX · ${count}`
       : attention ? `${attention} file${attention === 1 ? '' : 's'} need attention · ${count}` : count };
 }
@@ -867,6 +869,13 @@ document.addEventListener('error', (e) => {
   if (img instanceof HTMLImageElement && img.classList.contains('fr-photo')) img.replaceWith(document.createTextNode(img.dataset.letter || '?'));
 }, true);
 
+// A friend's item whose MXB Mods download only works in a browser (MediaFire, Google Drive...).
+const needsBrowser = (it) => it && it.state === 'linkfailed' && /browser/i.test(it.error || '');
+function browserSummary(items) {
+  const n = items.filter(needsBrowser).length;
+  if (!n) return '';
+  return `<div class="fr-paid-summary" role="status"><b>${n} item${n === 1 ? '' : 's'} only download${n === 1 ? 's' : ''} in your browser.</b><div>Click <b>Open in browser</b> on each one below, then the download button on the page that opens. CoreMX installs it by itself.</div></div>`;
+}
 function paidModsSummary(items) {
   const missing = items.filter((it) => it.state !== 'have' && /paid|store-protected/i.test(it.error || ''));
   if (!missing.length) return '';
@@ -925,7 +934,7 @@ async function openFriendDetails(friend) {
     const l = (S.live.friends || []).find((f) => f.id === friend.code);
     const track = l && (l.trackName || l.trackId);
     const missing = track && !trackHave(l);
-    const stateLabels = { page: 'Installing from MXB Mods…', have: 'Already installed — skipped', ready: 'Installs from MXB Mods on the next sync', downloaded: 'Installed', nolink: 'Not on MXB Mods as this exact file. They need to reinstall it through CoreMX.', outdated: 'They have an older version than MXB Mods has now. They need to reinstall it.', linkfailed: 'Installing it from MXB Mods failed', 'name-taken': 'Different version installed — kept', failed: 'Installation failed', skipped: 'Cannot sync' };
+    const stateLabels = { page: 'Installing from MXB Mods…', have: 'Already installed — skipped', ready: 'Installs from MXB Mods on the next sync', waitsfor: 'Waits for the bike or model it goes on (below)', downloaded: 'Installed', nolink: 'Not on MXB Mods as this exact file. They need to reinstall it through CoreMX.', outdated: 'They have an older version than MXB Mods has now. They need to reinstall it.', linkfailed: 'Installing it from MXB Mods failed', 'name-taken': 'Different version installed — kept', failed: 'Installation failed', skipped: 'Cannot sync' };
     const rows = (outfit && outfit.equipped && outfit.equipped.length ? outfit.equipped : (outfit && outfit.items || []).map((it) => ({ slot: it.slot, label: it.label, value: it.value }))).map((slot) => {
       const item = (outfit.items || []).find((it) => it.slot === slot.slot);
       const unavailable = (outfit.unavailable || []).find((it) => it.slot === slot.slot);
@@ -933,9 +942,9 @@ async function openFriendDetails(friend) {
       const itemDone = item && item.find && ['nomatch', 'failed', 'installed'].includes(item.find.state);
       const state = item ? (itemDone ? findLabel(item.find) : item.state === 'linkfailed' && item.error ? `Installing it from MXB Mods failed: ${item.error}` : stateLabels[item.state] || 'Shared') : unavailable ? unavailable.state === 'have' ? (unavailable.included === 'bike' ? 'Comes with the bike — you have it' : /paid|store-protected/i.test(unavailable.error || '') ? 'Paid mod — already installed' : 'Already installed') : unavailable.find ? findLabel(unavailable.find) : unavailable.source && !BOUND.test(unavailable.error || '') ? 'Too big or locked to send. CoreMX installs it from MXB Mods for you (see Downloads).' : unavailable.error : unsharedLabel(slot, outfit.equipped);
       const needs = item && item.needs || [];
-      return `<div class="friend-gear-row"><span class="slot-ico">${icon(({ helmet: 'helmet', bikePaint: 'bike', boots: 'boot', glovesPaint: 'glove' })[slot.slot] || 'shirt')}</span><div><b>${esc(slot.label)}</b><div>${esc(slot.value || 'Default')}</div><small class="${unavailable && unavailable.state !== 'have' || item && ['failed', 'linkfailed', 'nolink', 'outdated', 'name-taken', 'ready', 'page', 'waiting'].includes(item.state) ? 'sync-warning' : 'muted'}">${esc(state)}${item ? ` · ${fmtSize(item.size)}` : ''}</small>${unavailable && unavailable.state !== 'have' ? findButtons(unavailable, slot) : itemDone ? findButtons(item, slot) : ''}${needs.map((n) => `<div class="sync-warning">Needs ${esc(n.name)} <button class="btn btn-sm" data-friend-find="${esc(n.name)}">Find model</button></div>`).join('')}</div></div>`;
+      return `<div class="friend-gear-row"><span class="slot-ico">${icon(({ helmet: 'helmet', bikePaint: 'bike', boots: 'boot', glovesPaint: 'glove' })[slot.slot] || 'shirt')}</span><div><b>${esc(slot.label)}</b><div>${esc(slot.value || 'Default')}</div><small class="${unavailable && unavailable.state !== 'have' || item && ['failed', 'linkfailed', 'nolink', 'outdated', 'name-taken', 'ready', 'page', 'waiting', 'waitsfor'].includes(item.state) ? 'sync-warning' : 'muted'}">${esc(state)}${item ? ` · ${fmtSize(item.size)}` : ''}</small>${unavailable && unavailable.state !== 'have' ? findButtons(unavailable, slot) : itemDone ? findButtons(item, slot) : ''}${item && needsBrowser(item) ? `<div><button class="btn btn-sm btn-primary" data-friend-browser="${esc(item.slot)}" data-name="${esc(item.value || '')}">${icon('external')}Open in browser</button></div>` : ''}${needs.map((n) => `<div class="sync-warning">Needs ${esc(n.name)} <button class="btn btn-sm" data-friend-find="${esc(n.name)}">Find model</button></div>`).join('')}</div></div>`;
     }).join('');
-    $('.modal-body', m).innerHTML = `<div class="friend-session"><b>${l && l.online ? l.inGame ? 'In MX Bikes' : 'Online in the manager' : 'Offline'}</b>${l && l.inEvent ? `<div>${esc(l.server || 'In a session — the server name appears once they ride out')}${track ? ` · ${esc(track)}` : ''}${sessionLabel(l) ? ` · ${esc(sessionLabel(l))}` : ''}</div><div class="friend-session-actions">${track && missing ? '<button class="btn" data-friend-track>Download track</button>' : ''}${l.address ? `<button class="btn btn-primary" data-friend-modal-join>${icon('play')}${missing ? 'Get track & join' : 'Join friend'}</button>` : '<span class="muted">Join from the game server list until the server address is known.</span>'}</div>` : ''}</div><div data-friend-progress>${friendProgressHtml()}</div>${error ? `<div class="notice danger">${icon('alert')}<div>${esc(error)}</div></div>` : ''}${loading ? '<div class="loadmore"><div class="spinner"></div></div>' : outfit ? `<div class="friend-outfit-summary"><b>Currently equipped</b><span class="muted">${esc(prettyBikeId(outfit.bikeName || outfit.bike || ''))} · shared ${esc(timeAgo(outfit.at))}</span></div><p class="muted">Sync adds the missing files to your mods folder. Your own outfit stays selected.</p>${paidModsSummary(outfit?.unavailable || [])}<div class="friend-gear-list">${rows}</div>` : '<div class="set-card muted">No outfit shared yet. Both riders need the latest manager and online server, outfit sync enabled, and must add each other as friends.</div>'}`;
+    $('.modal-body', m).innerHTML = `<div class="friend-session"><b>${l && l.online ? l.inGame ? 'In MX Bikes' : 'Online in the manager' : 'Offline'}</b>${l && l.inEvent ? `<div>${esc(l.server || 'In a session — the server name appears once they ride out')}${track ? ` · ${esc(track)}` : ''}${sessionLabel(l) ? ` · ${esc(sessionLabel(l))}` : ''}</div><div class="friend-session-actions">${track && missing ? '<button class="btn" data-friend-track>Download track</button>' : ''}${l.address ? `<button class="btn btn-primary" data-friend-modal-join>${icon('play')}${missing ? 'Get track & join' : 'Join friend'}</button>` : '<span class="muted">Join from the game server list until the server address is known.</span>'}</div>` : ''}</div><div data-friend-progress>${friendProgressHtml()}</div>${error ? `<div class="notice danger">${icon('alert')}<div>${esc(error)}</div></div>` : ''}${loading ? '<div class="loadmore"><div class="spinner"></div></div>' : outfit ? `<div class="friend-outfit-summary"><b>Currently equipped</b><span class="muted">${esc(prettyBikeId(outfit.bikeName || outfit.bike || ''))} · shared ${esc(timeAgo(outfit.at))}</span></div><p class="muted">Sync adds the missing files to your mods folder. Your own outfit stays selected.</p>${paidModsSummary(outfit?.unavailable || [])}${browserSummary(outfit?.items || [])}<div class="friend-gear-list">${rows}</div>` : '<div class="set-card muted">No outfit shared yet. Both riders need the latest manager and online server, outfit sync enabled, and must add each other as friends.</div>'}`;
     const list = $('.friend-gear-list', m);
     if (list) { list.before(preview); renderPreview(); }
     const button = $('[data-sync-friend]', m);
@@ -972,6 +981,14 @@ async function openFriendDetails(friend) {
     const savedError = error; await refresh(); if (savedError) { error = savedError; draw(); }
   });
   $('.modal-body', m).addEventListener('click', (e) => {
+    const browserBtn = e.target.closest('[data-friend-browser]');
+    if (browserBtn) {
+      browserBtn.disabled = true;
+      api.invoke('friendGear:browser', browserBtn.dataset.friendBrowser, browserBtn.dataset.name)
+        .then((ok) => toast(ok ? 'A browser window opened: click the download button there. It installs by itself.' : 'Sync again first, then try Open in browser.', ok ? 'info' : 'err', 6000))
+        .catch((err) => toast(esc(cleanErr(err)), 'err', 6000));
+      return;
+    }
     const find = e.target.closest('[data-friend-find]');
     if (find) { S.othersGearPick = { at: Date.now(), who: friend.name || '' }; m.close(); findMod(find.dataset.friendFind); return; }
     const post = e.target.closest('[data-friend-post]');

@@ -72,7 +72,7 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
     // exact: this very download was installed in the background with the same file (catalog v28): only it.
     const dl = free.find((d) => d.url === source.download) || (!item.exact && free.length === 1 ? free[0] : null);
     if (!dl) return false;
-    Object.assign(item, { state: 'installing', via, postId, title: post.title, link: post.link, error: null, jobId: startJob(post, dl, item.who) });
+    Object.assign(item, { state: 'installing', via, postId, title: post.title, link: post.link, error: null, post, dl, jobId: startJob(post, dl, item.who) });
     return true;
   }
 
@@ -166,7 +166,17 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
     next(item);
   }
 
-  return { find, status, jobFailed, stillMissing };
+  // The download only works in a browser (MediaFire, Google Drive...): the player asked to open it.
+  // The same download, in a browser window; it installs by itself once downloaded there.
+  function openInBrowser(slot, name) {
+    const item = items.get(keyOf(slot, name));
+    if (!item || !item.post || !item.dl) return false;
+    Object.assign(item, { state: 'installing', error: null, jobId: startJob(item.post, item.dl, item.who, { browser: true }) });
+    onChange(item);
+    return true;
+  }
+
+  return { find, status, jobFailed, stillMissing, openInBrowser };
 }
 
 module.exports = { create, queries, matchDownload, norm };

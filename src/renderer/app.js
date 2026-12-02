@@ -825,6 +825,7 @@ async function openItem(id, keepScroll) {
   if (it.post) kv.push(['Source', `<a href="#" data-open="${esc(it.post.link)}">${esc(it.post.title)}</a> <span class="muted">· installed ${timeAgo(it.post.installedAt)}</span>`]);
 
   const notices = [];
+  if (it.synced) notices.push(`<div class="notice info">${icon('download')}<div>CoreMX got this so ${it.synced.from ? `<b>${esc(it.synced.from)}</b>'s` : 'another rider’s'} gear shows in your game, so it’s kept out of your Rider tab. Move it to your gear to use it yourself.${it.group === 'rider' && /helmets|boots|protections|riders/.test(it.sub || '') ? ' It may only have the paints your friend wears.' : ''}<div style="margin-top:8px"><button class="btn btn-sm btn-primary" data-act="adopt">${icon('check')}Move to my gear</button></div></div></div>`);
   if (it.duplicateOf) notices.push(`<div class="notice warn">${icon('dup')}<div>${it.duplicateExact ? 'Exact duplicate' : 'Same name as'} <span class="mono">${esc(it.duplicateOf)}</span>${it.duplicateExact ? ' — safe to delete.' : ' but a different size; may be a different version.'}</div></div>`);
   if (it.kind === 'archive') notices.push(`<div class="notice warn">${icon('box')}<div>This is a compressed archive sitting in your mods folder — the game can't read it. Install it to unpack it into the right place.<div style="margin-top:8px"><button class="btn btn-sm btn-primary" data-act="install-local">${icon('download')}Install this archive</button></div></div></div>`);
   if (it.disabled) notices.push(`<div class="notice danger">${icon('power')}<div>Disabled — moved out of the mods folder so the game won't load it. Enable to restore it.</div></div>`);
@@ -1268,7 +1269,7 @@ function renderBrowse(c) {
   if (!$('#browseView')) {
     c.innerHTML = `<div class="view" id="browseView"><div class="main">
       <div class="toolbar browse-bar">
-        <div class="search spotlight">${icon('search')}<input id="brSearch" placeholder="Search bikes, tracks, gear, liveries…" spellcheck="false"></div>
+        <div class="search spotlight">${icon('search')}<input id="brSearch" placeholder="Search bikes, tracks, gear, liveries…" spellcheck="false"><button class="search-clear" id="brClear" type="button" title="Clear search" aria-label="Clear search" hidden>${icon('x')}</button></div>
         <select id="brSort"><option value="relevance">Best match</option><option value="popular-week">🔥 Popular this week</option><option value="popular-month">🔥 Popular this month</option><option value="popular-today">🔥 Popular today</option><option value="popular-all">🔥 Popular all time</option><option value="date">Newest</option><option value="modified">Recently updated</option><option value="title">Title A–Z</option></select>
         <span class="sub" id="brCount"></span><div class="grow"></div>
         ${S.view === 'get' && S.getSrc === 'free' ? `<button class="btn" data-open="https://coremx.app/#/new">${icon('upload')}Upload mod</button>` : ''}
@@ -1280,6 +1281,14 @@ function renderBrowse(c) {
       <div class="scroller" id="brScroll"></div>
     </div></div>`;
     $('#brSearch').value = S.browse.query;
+    // The × in the search box clears it in one click (shown only while something is typed).
+    const clearBtn = $('#brClear'), showClear = () => { clearBtn.hidden = !$('#brSearch').value; };
+    showClear();
+    $('#brSearch').addEventListener('input', showClear);
+    clearBtn.addEventListener('click', () => {
+      const box = $('#brSearch'); box.value = ''; showClear(); box.focus();
+      if (S.browse.query) { S.browse.query = ''; browseReset(); }
+    });
     $('#brSearch').addEventListener('input', debounce((e) => {
       if (!e.target.isConnected) return;
       S.browse.query = e.target.value.trim();
@@ -1308,10 +1317,11 @@ function drawBrowseBrands() {
 }
 function drawBrowseKind() {
   const box = $('#brKind'); if (!box) return;
-  const labels = { helmets: ['Helmet models', 'Helmet paints'], boots: ['Boot models', 'Boot paints'], protection: ['Protection models', 'Protection paints'] }[S.browse.tab];
+  const labels = { helmets: ['Helmet models', 'Helmet paints'], boots: ['Boot models', 'Boot paints'], protection: ['Protection models', 'Protection paints'], riderkit: [] }[S.browse.tab];
   box.hidden = !labels;
   if (!labels) { box.innerHTML = ''; return; }
-  const choices = [['all', 'All'], ['models', labels[0]], ['paints', labels[1]]];
+  // Rider kits: only the ones that go on the game's own rider (no custom rider model needed).
+  const choices = S.browse.tab === 'riderkit' ? [['all', 'All'], ['nomodel', 'No model needed']] : [['all', 'All'], ['models', labels[0]], ['paints', labels[1]]];
   if (S.browse.tab === 'helmets') choices.push(['addons', 'Helmet add-ons']);
   box.innerHTML = choices.map(([kind, label]) => `<button class="chip ${(S.browse.kind || 'all') === kind ? 'active' : ''}" data-browse-kind="${kind}">${label}</button>`).join('');
 }
@@ -1653,6 +1663,8 @@ async function openPost(summary, { install = false, file = null } = {}) {
   const scroll = $('.modal-body', m).scrollTop;
   const installed = haveMod({ postId: p.id, title: p.title, urls: p.downloads.map((d) => d.url) });
   const hasUpdate = installed && updateFor(p.id, p.modified);
+  // Installed only so a friend's gear shows: not in your Rider tab until it's moved to your gear.
+  const forFriend = (S.instRecs || []).find((r) => Number(r.postId) === Number(p.id) && r.forOthers);
   const dls = p.downloads.length ? p.downloads.map((d, i) => {
     const mode = p.paid ? 'browser' : hostMode(d);
     const action = d.shop ? (d.modelInstalled ? `<span class="have">${icon('check')}Model installed</span>` : `<button class="btn btn-primary" data-install-required="${esc(d.url)}">${icon('cart')}Buy / download</button>`)
@@ -1677,7 +1689,8 @@ async function openPost(summary, { install = false, file = null } = {}) {
       <h2>${esc(p.title)}</h2>
       <div class="post-meta">${p.author ? `<span>${icon('user')}${esc(p.author)}</span>` : ''}<span>${icon('clock')}${fmtDate(p.date)}</span>${p.modified && p.modified.slice(0, 10) !== p.date.slice(0, 10) ? `<span>${icon('refresh')}Updated ${fmtDate(p.modified)}</span>` : ''}${Number.isFinite(p.views) ? `<span>${icon('eye')}${p.views.toLocaleString()} views</span>` : ''}${Number.isFinite(p.downloadCount) ? `<span>${icon('download')}${p.downloadCount.toLocaleString()} downloads</span>` : ''}</div>
       <div class="tags">${p.categoryNames.map((n) => `<span class="tag">${esc(n)}</span>`).join('')}</div>
-      ${p.missingModelTextures?.length ? `<div class="notice warn">${icon('alert')}<div>Paint files installed, but the matching rider model is missing (${esc(p.missingModelTextures.join(', '))}). These files do not include that model.</div></div>` : hasUpdate ? `<div class="notice info">${icon('refresh')}<div>You have this mod, and there's a newer version.</div></div>` : installed ? `<div class="notice ok">${icon('check')}<div>You already have this mod.</div></div>` : ''}
+      ${p.missingModelTextures?.length ? `<div class="notice warn">${icon('alert')}<div>Paint files installed, but the matching rider model is missing (${esc(p.missingModelTextures.join(', '))}). These files do not include that model.</div></div>` : hasUpdate ? `<div class="notice info">${icon('refresh')}<div>You have this mod, and there's a newer version.</div></div>` : forFriend ? `<div class="notice info">${icon('download')}<div>CoreMX installed this so ${forFriend.forRider ? `<b>${esc(forFriend.forRider)}</b>'s` : 'a friend’s'} gear shows in your game, so it isn't in your Rider tab. Move it to your gear to use it yourself.<div style="margin-top:8px"><button class="btn btn-sm btn-primary" data-post-adopt>${icon('check')}Move to my gear</button></div></div></div>`
+        : installed ? `<div class="notice ok">${icon('check')}<div>You already have this mod.</div></div>` : ''}
       ${(p.modelDependencies || []).filter((d) => d.kind === 'bikeSwap').length > 1 ? '<p class="muted">Choose the model swap for your bike and downloaded paint variant. The linked versions are alternatives.</p>' : ''}
       ${(p.modelDependencies || []).filter((d) => d.kind === 'bikeSwap' || p.downloads.filter((dl) => !dl.shop).length <= 1).map((d, i) => `<div class="notice ${d.installed === true ? 'ok' : d.installed === false ? 'warn' : 'info'}">${icon(d.installed === true ? 'check' : d.installed === false ? 'alert' : 'info')}<div><b>${d.kind === "bikeSwap" ? "Required bike model swap" : "Base model"}: ${esc(d.label)}</b><div>${d.installed === true ? `Installed${d.matchedName ? ` (${esc(d.matchedName)})` : ''}${d.kind === 'bikeSwap' && !d.active ? ' — select it under Rider → Bike → Appearance before riding.' : ' — ready to use.'}` : d.installed === false ? 'Missing — install the base model before equipping this add-on.' : d.unidentified ? 'The listing does not identify the model. Download for review to check the files before installing.' : 'Couldn’t verify it locally. Check the creator’s required model before installing.'}</div>${d.url ? dependencyButton(d) : `<button class="btn btn-sm" data-find-required="${(p.modelDependencies || []).indexOf(d)}">${icon('search')}Find base model</button>`}</div></div>`).join('')}
       ${p.needsModelNotice && needsModelWarning(p) && !p.modelDependencies?.length ? `<div class="notice info">${icon('info')}<div>The creator specifies another model for these paints. Check the description and install the matching model before equipping them.</div></div>` : ''}
@@ -1737,6 +1750,13 @@ async function openPost(summary, { install = false, file = null } = {}) {
     }
     const review = e.target.closest('[data-inline-review]');
     if (review) { openReview(review.dataset.inlineReview); return; }
+    if (e.target.closest('[data-post-adopt]')) {
+      await api.invoke('synced:adoptPost', p.id);
+      await refreshInstalledIds(); await rescan(true);
+      toast(`<b>${esc(p.title)}</b> moved to your gear. You can pick it in the Rider tab now.`, 'ok', 5000);
+      draw();
+      return;
+    }
     const remove = e.target.closest('[data-post-remove]');
     if (remove) {
       if (!(await confirmBox('Delete installed files', `Move files installed by <b>${esc(p.title)}</b> to the Recycle Bin?`, 'Delete files', true))) return;
@@ -3086,6 +3106,8 @@ document.addEventListener('click', async (e) => {
 // features, shop accounts and a couple of choices.
 const SETUP_STEPS = ['welcome', 'game', 'get', 'library', 'rider', 'play', 'friends', 'online', 'accounts', 'prefs', 'done'];
 let setupStep = 0;
+// The tour pages (where things are in the app), as opposed to the steps that set something up.
+const setupTourStep = (step) => typeof OB_PAGES !== 'undefined' && !!OB_PAGES[step];
 
 async function openSetup(start = 0) {
   setupStep = start;
@@ -3133,7 +3155,11 @@ function drawSetup() {
     body = `<div class="setup-hero">${icon('check').replace('class="ico ', 'style="width:64px;height:64px;color:var(--ok)" class="ico ')}<h1>You're all set</h1><p>Your library is ready. Have fun out there.</p><p class="muted" style="margin-top:14px">Want a 30-second tour of where everything is? You can also click ${icon('info')} at the top any time for help on the page you're on.</p><button class="btn" data-setup="tour" style="margin-top:14px">${icon('sparkle')}Show me around</button></div>`;
     next = 'Open my library';
   }
-  el.innerHTML = `<div class="setup-card${typeof OB_PAGES !== 'undefined' && (OB_PAGES[step] || step === 'online') ? ' wide' : ''}"><div class="setup-top">${dots}${setupStep < SETUP_STEPS.length - 1 ? '<button class="btn btn-ghost btn-sm" data-setup="skip">Skip setup</button>' : ''}</div>
+  // Skipping the tour never skips signing in: tour pages jump to the sign-in steps, and each sign-in
+  // step can be skipped on its own. Finding the game and the choices have no skip.
+  const skip = setupTourStep(step) ? '<button class="btn btn-ghost btn-sm" data-setup="skip-tour">Skip tour</button>'
+    : ['online', 'accounts'].includes(step) ? '<button class="btn btn-ghost btn-sm" data-setup="next">Skip for now</button>' : '';
+  el.innerHTML = `<div class="setup-card${typeof OB_PAGES !== 'undefined' && (OB_PAGES[step] || step === 'online') ? ' wide' : ''}"><div class="setup-top">${dots}${skip}</div>
     <div class="setup-body">${body}</div>
     <div class="setup-foot">${setupStep > 0 && step !== 'done' ? '<button class="btn" data-setup="back">Back</button>' : '<span></span>'}<button class="btn btn-primary" data-setup="next">${next}</button></div></div>`;
 }
@@ -3147,6 +3173,10 @@ document.addEventListener('click', async (e) => {
   if (!b) return;
   const a = b.dataset.setup;
   if (a === 'back') { setupStep = Math.max(0, setupStep - 1); drawSetup(); return; }
+  if (a === 'skip-tour') {
+    while (setupStep < SETUP_STEPS.length - 1 && setupTourStep(SETUP_STEPS[setupStep])) setupStep++;
+    drawSetup(); return;
+  }
   if (a === 'next' && setupStep < SETUP_STEPS.length - 1) { setupStep++; drawSetup(); return; }
   // finish or skip (a tour or tip starts on the library afterwards)
   S.env = await api.invoke('settings:set', { setupDone: true, tipsSeen: { ...(S.env.settings.tipsSeen || {}), library: a === 'tour' || (S.env.settings.tipsSeen || {}).library } });
@@ -3565,6 +3595,13 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'fav': await api.invoke('library:favorite', it.key, !it.favorite); await rescan(true); break;
+    case 'adopt': {
+      // Gear synced from a friend becomes yours: shown in the Rider tab, never cleaned up as synced.
+      await api.invoke('synced:adopt', it.parts || []);
+      toast(`<b>${esc(it.title)}</b> moved to your gear. You can pick it in the Rider tab now.`, 'ok', 5000);
+      await rescan(true);
+      break;
+    }
     case 'reveal': api.invoke('library:reveal', it.id); break;
     case 'delete': {
       const riderNote = it.group === 'rider' && it.sub === 'riders' ? '<p>Its gear folder is included. Profiles using this model will switch to the default rider, with backups.</p>' : '';
@@ -3794,7 +3831,7 @@ api.on('jobs:update', (j) => {
     if (j.status === 'browser') toast(`<b>${esc(j.title)}</b> needs the browser window — click its download button there.`, 'info', 6000);
     renderRail();
   } else if (!prev) renderRail();
-  if (j.status === 'done' && prev?.status !== 'done' && j.equipCandidates?.length && !j.friendGear && !j.forOthers) offerEquip(j);
+  // No "put it on your rider?" pop-up after an install (the player equips it in the Rider tab).
   if (S.view === 'downloads' && (!S.dlTab || S.dlTab === 'downloads')) updateJobInPlace(j);
   else if (S.view === 'downloads' && S.dlTab === 'recent' && j.status === 'done') renderRecentInstalls($('#content'));
 });

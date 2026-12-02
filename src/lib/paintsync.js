@@ -154,7 +154,7 @@ function ownLinks(installs, cache = {}) {
       for (const [download, files] of per) {
         if (!/^https?:\/\//i.test(download) || download.length > 300 || !Array.isArray(files)) continue;
         if (!gearKeys.keysForFiles(files).includes(key)) continue;
-        const exact = r.gearShas ? r.gearShas[key] === sha
+        const exact = r.gearShas && r.gearShas[key] ? r.gearShas[key] === sha
           : files.some((f) => cache[f] && cache[f].sha === sha && gearKeys.keysForFile(f)[0] === key);
         if (!exact) continue;
         const hit = { postId: Number(r.postId), title: String(r.title || '').slice(0, 100), link: String(r.link).slice(0, 300), download, exact: true,
@@ -252,7 +252,8 @@ async function inspectItem(it, { modsDir, have = () => true, received = {} }) {
     if (data && !owned) return { ...entry, state: 'name-taken', error: 'A different paint with this name is already installed' };
   }
   if (existing && (!received[it.path] || sha256(existing) !== received[it.path].sha256)) return { ...entry, state: 'name-taken', error: 'A different file with this name is already installed' };
-  return entry;
+  // Needs a bike or model you don't have yet: it waits for that (see fetchFriends).
+  return entry.needs.length ? { ...entry, state: 'waitsfor' } : entry;
 }
 
 // preloaded: loadouts already fetched elsewhere (riders on the same server), instead of mutual friends.
@@ -349,6 +350,9 @@ async function fetchFriends({ call, modsDir, received, have, friendId, preloaded
   const report = await listFriends({ call, modsDir, received, have, friendId, preloaded });
   for (const lo of report) for (const it of lo.items) {
     if (!['ready', 'waiting'].includes(it.state)) continue;
+    // A livery for a bike you don't have, or a paint for a model not installed yet: wait. Installing it
+    // now would ask you to pick a bike or model; the model comes first (next sync), a bike is yours to get.
+    if ((it.needs || []).length) { it.state = 'waitsfor'; continue; }
     const page = viaPage ? await Promise.resolve(viaPage(lo, it)).catch(() => null) : null;
     if (page && page.state === 'linkfailed') { it.state = 'linkfailed'; it.error = page.error; }
     else if (page && page.state === 'outdated') { it.state = 'outdated'; it.error = 'They have an older version than its MXB Mods download gives now'; }

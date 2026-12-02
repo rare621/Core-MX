@@ -13,7 +13,9 @@ const PAINT_DIR = { helmets: { paints: 'helmetpaints', goggles: 'goggles' }, boo
 
 // The keys for one installed file (a path relative to the mods folder), or [].
 function keysForFile(rel) {
-  const p = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  // Helmets, boots and protectors in a rider's own folder (rider/riders/<rider>/helmets/...) are the
+  // same gear as in rider/helmets/...: keyed by the item, not by the rider whose folder holds them.
+  const p = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/^rider\/riders\/[^/]+\/(helmets|boots|protections)\//i, 'rider/$1/');
   if (/^(game|user):/i.test(p)) return [];
   const s = p.split('/').filter(Boolean);
   if (s[0] === 'rider' && MODEL_DIR[s[1]] && s[2]) {

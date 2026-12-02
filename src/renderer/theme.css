@@ -681,3 +681,10 @@ body[data-background="slate"] .content { background: rgba(12, 13, 17, .43); }
 .background-swatch[data-bg="ember"] { background: radial-gradient(ellipse at 18% 15%, #8b431e, transparent 68%), radial-gradient(ellipse at 90% 85%, #303955, transparent 70%), #101114; }
 .background-swatch[data-bg="slate"] { background: radial-gradient(ellipse at 83% 15%, #315b88, transparent 67%), radial-gradient(ellipse at 5% 90%, #204452, transparent 70%), #0c1119; }
 @media (max-width: 760px) { .background-options { grid-template-columns: 1fr; } }
+
+/* Clear (×) button inside a search box. */
+.search { position: relative; }
+.search .search-clear { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.search .search-clear:hover { background: rgba(255, 255, 255, .1); color: var(--text); }
+.search .search-clear .ico, .search.spotlight .search-clear .ico { position: static; left: auto; top: auto; transform: none; width: 14px; height: 14px; }
+.search.spotlight input { padding-right: 42px; }

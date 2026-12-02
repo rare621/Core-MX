@@ -401,7 +401,18 @@ async function scopedSearch({ query, tab, kind, scope, page, perPage, orderby, c
   return { posts, total: 0, page, totalPages: more ? page + 1 : page, nextCursor: { offset, featuredOffset }, sortNotice };
 }
 
-async function search({ query = '', tab = 'all', kind = 'all', brand = '', scope = 'all', page = 1, perPage = 24, orderby = 'date', cursor = null } = {}) {
+// Rider Kits > "No model needed": kits that go on the game's own rider (their page doesn't say they
+// need a custom rider model). The same listing as All, without the ones that need a model.
+async function search(opts = {}) {
+  if (opts.tab === 'riderkit' && opts.kind === 'nomodel') {
+    const r = await searchListing({ ...opts, kind: 'all' });
+    // Hoodie kits need the hoodie rider model even when their page doesn't say so.
+    const hoodie = /\b(hood(?:ie|y|ies)|hoddie|rider\s*\+)/i;
+    return { ...r, posts: (r.posts || []).filter((p) => !p.needsModelNotice && !hoodie.test(p.title || '')) };
+  }
+  return searchListing(opts);
+}
+async function searchListing({ query = '', tab = 'all', kind = 'all', brand = '', scope = 'all', page = 1, perPage = 24, orderby = 'date', cursor = null } = {}) {
   const cats = await categories();
   if (scope === 'free' && tab === 'liveries' && brand) return archiveLiveries({ brand, query, page, perPage, cursor }, cats);
   if (scope === 'free' || scope === 'addons') return scopedSearch({ query, tab, kind, brand, scope, page, perPage, orderby, cursor }, cats);

@@ -691,7 +691,7 @@ async function runDownload(j) {
     await afterDownload(j, file);
   } catch (e) {
     // A friend's gear CoreMX fetched by itself never opens a window (the player may be in the game).
-    if (e.needsBrowser && j.friendGear) return fail(j, new Error('This download only works in a browser. Open its MXB Mods page from Downloads to get it.'));
+    if (e.needsBrowser && j.friendGear && !j.allowBrowser) return fail(j, new Error('This download only works in a browser. Click "Open in browser" for it in your friend\'s gear.'));
     if (e.needsBrowser) return openBrowserFor(j, e.url, e.message);
     fail(j, e);
   }
@@ -718,7 +718,9 @@ async function catalogReports(rec, cache, changed = {}) {
     for (const key of keys) if (/^[a-f0-9]{64}$/.test(String(rec.gearShas?.[key] || ''))) shas[key] = rec.gearShas[key];
     for (const rel of files) {
       if (!/\.(pkz|pnt)$/i.test(rel) || /^(game|user):/.test(rel)) continue;
-      if (rec.gearShas) continue;   // recorded at install: a file changed since then isn't what the download gives
+      // Recorded at install: a file changed since then isn't what the download gives. Older records may
+      // lack a key (gear in a rider's own folder was filed under the rider): then the file as it is now.
+      if (rec.gearShas && rec.gearShas[gearKeys.keysForFile(rel)[0]]) continue;
       const [key] = gearKeys.keysForFile(rel);
       if (!key || !keys.includes(key)) continue;
       const abs = path.resolve(modsDir(), rel);
@@ -740,12 +742,14 @@ async function installGearShas(written) {
   const out = {}, folders = new Map();
   for (const rel of written || []) {
     if (/^(game|user):/.test(rel)) continue;
-    const p = rel.replace(/\\/g, '/'), s = p.split('/');
+    // A rider's own helmets/boots/protections folder is the same gear as rider/helmets etc. (gear-keys).
+    const p = rel.replace(/\\/g, '/').replace(/^rider\/riders\/[^/]+\/(helmets|boots|protections)\//i, 'rider/$1/'), s = p.split('/');
+    const onDisk = rel.replace(/\\/g, '/').split('/');
     const [key] = gearKeys.keysForFile(p);
     if (!key) continue;
     const oneFile = /\.pnt$/i.test(p) || /\.pkz$/i.test(p) && (s[0] === 'rider' && s.length === 3 || s[0] === 'rider' && s[1] === 'riders' && s.length === 3 || s[0] === 'tyres' && s.length === 2);
     if (oneFile) {
-      const abs = path.resolve(modsDir(), ...s);
+      const abs = path.resolve(modsDir(), ...onDisk);
       if (!insideRoots(abs)) continue;
       const st = await fsp.stat(abs).catch(() => null);
       if (st && st.isFile() && st.size <= 600 * 1048576) out[key] = await fileSha256(abs);
@@ -788,10 +792,12 @@ async function reportCatalog() {
 // Gear other riders wear that their CoreMX couldn't send: fetched from MXB Mods (see src/lib/friend-gear.js).
 const friendGear = require('./src/lib/friend-gear').create({
   site,
-  startJob: (post, dl, who) => {
+  startJob: (post, dl, who, opts = {}) => {
     const j = newJob({
       title: post.title || 'Friend gear', postId: post.id, url: dl.url, image: post.image, link: post.link, modified: post.modified,
       categories: post.categories, categoryNames: post.categoryNames, dependencies: post.dependencies, friendGear: true, friendName: String(who || '').slice(0, 40),
+      // The player clicked "Open in browser" for it: a browser window may open.
+      allowBrowser: !!opts.browser,
     });
     runDownload(j);
     return j.id;
@@ -1458,7 +1464,7 @@ function registerIpc() {
   handle('coremx:report', (id, details) => coremx.reportMod(id, details));
   handle('coremx:notifications', () => coremx.websiteNotifications());
   handle('site:installedIds', () => Object.values(store.get('installs')).filter((r) => r.postId).map((r) => r.postId));
-  handle('installs:keys', () => Object.values(store.get('installs')).map((r) => ({ postId: r.postId, shopKey: r.shopKey, title: r.title, siteModified: r.siteModified })));
+  handle('installs:keys', () => Object.values(store.get('installs')).map((r) => ({ postId: r.postId, shopKey: r.shopKey, title: r.title, siteModified: r.siteModified, forOthers: !!r.forOthers || undefined, forRider: r.forRider || undefined })));
 
   handle('jobs:start', (d) => {
     const j = newJob({
@@ -1842,6 +1848,31 @@ function registerIpc() {
   handle('servers:recent', async () => addKnownServerAddresses(store.get('recentServers') || []));
   handle('servers:save', (list) => { store.set('servers', list); return list; });
   handle('friends:list', () => store.get('friends') || []);
+  // "Move to my gear": gear synced from a friend (or installed for their gear) becomes the player's own.
+  // It leaves the synced list (so it shows in the Rider tab and is never cleaned up as synced).
+  handle('synced:adopt', (parts) => ipcAdopt(parts));
+  function ipcAdopt(parts) {
+    const want = new Set((Array.isArray(parts) ? parts : []).map((p) => syncedGear.norm(p)));
+    if (!want.size) return false;
+    store.update('online', (c) => {
+      const received = { ...((c || {}).received || {}) };
+      for (const k of Object.keys(received)) if (want.has(syncedGear.norm(k))) delete received[k];
+      return { ...(c || {}), received };
+    });
+    store.update('installs', (all) => {
+      for (const r of Object.values(all || {})) {
+        if (r && r.forOthers && (r.files || []).some((f) => want.has(syncedGear.norm(f)))) { delete r.forOthers; delete r.forRider; }
+      }
+      return all;
+    });
+    return true;
+  }
+  // The same for an MXB Mods install made for a friend's gear (Get Mods page: "Move to my gear").
+  handle('synced:adoptPost', (postId) => {
+    const files = Object.values(store.get('installs') || {}).filter((r) => r && r.forOthers && Number(r.postId) === Number(postId)).flatMap((r) => r.files || []);
+    return files.length ? ipcAdopt(files) : false;
+  });
+  handle('friendGear:browser', (slot, name) => friendGear.openInBrowser(String(slot || ''), String(name || '')));
   handle('plugins:scan', async () => {
     return pluginState.list(store.get('settings').gameInstallDir, store.get('installs') || {});
   });
