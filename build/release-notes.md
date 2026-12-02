@@ -1,11 +1,12 @@
-CoreMX 1.0.58
+CoreMX 1.0.59
 
-Hi everyone! This update makes sharing your gear with friends clearer and gives Home a live look at your rider and bike.
+This update makes friend gear easier to sort out and mod browsing a little smoother.
 
-- CoreMX no longer uploads your gear files. It shares the item name, a file fingerprint, and the matching MXB Mods download. Your friend's app gets the mod from MXB Mods and checks that it is the same file.
-- Friends now shows which gear cannot be shared yet. If you installed it another way, or your copy is older than the available download, reinstall it through CoreMX so friends can get it too.
-- The in-game rider overlay and Friends page give clearer reasons when an item is missing or still being installed. Your own outfit stays selected when you get another rider's gear.
-- Home now shows a live 3D preview of your rider on your bike. You can turn it to look around, then jump straight into your outfit, mods, or a server.
-- Bike livery matching better understands Kawasaki's KX250F/KX250 and KX450F/KX450 names while still asking you to check uncertain matches.
+- Gear that CoreMX installs for a friend stays out of your Rider choices. Want to wear it yourself? Open the mod and choose **Move to my gear**.
+- If a friend's gear download needs a browser, Friends now gives you an **Open in browser** button. CoreMX won't pop open a browser while syncing in the background.
+- Paints that need a bike or rider model you don't have will wait until you install that model, instead of asking you to pick the wrong place for them.
+- The setup tour has a **Skip tour** button while keeping the sign-in choices available.
+- Get Mods now has a clear-search button and a **No model needed** filter for rider kits.
+- Bike livery matching recognizes more brands and models. A different model year now gets a warning for you to check instead of being rejected outright.
 
-Sorry for the quick succession of updates, and thanks for helping me make CoreMX better!
+Thanks for the reports and for sticking with the updates!
