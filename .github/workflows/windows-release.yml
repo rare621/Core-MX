@@ -1,4 +1,4 @@
-name: Windows installer
+name: CoreMX release
 
 on:
   push:
@@ -69,3 +69,52 @@ jobs:
           if (-not (Test-Path $serverArchive)) { throw "Missing $serverArchive" }
           gh release create $env:GITHUB_REF_NAME $installer $stableInstaller $serverArchive dist/SHA256SUMS.txt dist/latest.yml --verify-tag --title "CoreMX $env:GITHUB_REF_NAME" --notes-file build/release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed.' }
+
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Build Linux AppImage and tarball
+        run: npm run build:linux
+      - name: Include Windows and Linux files in checksums
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern 'CoreMX-Setup-*-x64.exe' --pattern 'CoreMX-server-v*.zip' --pattern 'latest.yml' --dir dist
+          node scripts/release-checksums.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-build
+          path: |
+            dist/CoreMX-*.AppImage
+            dist/CoreMX-*.tar.gz
+            dist/latest-linux.yml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record Linux build provenance
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/CoreMX-*.AppImage
+            dist/CoreMX-*.tar.gz
+            dist/latest-linux.yml
+            dist/SHA256SUMS.txt
+      - name: Add Linux files to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist/CoreMX-*.AppImage dist/CoreMX-*.tar.gz dist/latest-linux.yml dist/SHA256SUMS.txt --clobber
