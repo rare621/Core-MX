@@ -36,7 +36,7 @@ On Linux:
 - **Host a World** needs Wine installed to run the dedicated server.
 - The firewall check is Windows-only.
 - The CoreMX game plugin is the same Windows plugin; the game loads it through Proton.
-- Protected 3D previews need the Linux build of the preview reader. Without it, those previews show as unavailable and everything else works.
+- Protected 3D previews work the same as on Windows (the release includes the Linux preview reader).
 
 ## Keep your mods organized
 
@@ -124,7 +124,7 @@ npm test
 npm run build:win
 ```
 
-Build the Linux AppImage and `.tar.gz` on Linux (for example in WSL) with `npm run build:linux`. The Linux preview reader goes in `src/lib/native/linux-x64/coremx_reader.node`. A 7-Zip Linux build (`7zz` and `License.txt`) in `vendor/7zip-linux` is bundled when present.
+Build the Linux AppImage and `.tar.gz` on Linux (for example in WSL) with `npm run build:linux`. The Linux preview reader is in `src/lib/native/linux-x64/coremx_reader.node`. The private reader repo builds it for Windows and Linux. A 7-Zip Linux build (`7zz` and `License.txt`) in `vendor/7zip-linux` is bundled when present.
 
 The setup EXE and checksum are written to `dist/`. [Release instructions](docs/RELEASING.md) explain the GitHub Actions workflow and optional online-service configuration. The online service is deployed separately; see [server setup](server/README.md).
 

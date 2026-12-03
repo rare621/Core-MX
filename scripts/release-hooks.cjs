@@ -13,10 +13,7 @@ function releaseServiceUrl(value = '') {
 
 async function prepareResources(context) {
   const root = context.packager.projectDir;
-  if (!fs.existsSync(readerFile(root, context.electronPlatformName))) {
-    if (context.electronPlatformName === 'win32') throw new Error('The compiled private preview reader is missing');
-    console.warn(`  warning: no preview reader for ${context.electronPlatformName}; protected previews will be unavailable`);
-  }
+  if (!fs.existsSync(readerFile(root, context.electronPlatformName))) throw new Error(`The compiled private preview reader for ${context.electronPlatformName} is missing`);
   const target = path.join(root, 'build', 'generated');
   fs.mkdirSync(target, { recursive: true });
   // Inherit the project's configured server unless the build explicitly overrides it.
@@ -38,7 +35,7 @@ function readerFile(root, platform = 'win32', arch = 'x64') {
 async function verifyPackage({ appOutDir, packager, electronPlatformName }) {
   const windows = electronPlatformName === 'win32';
   const nativeReader = readerFile(path.join(appOutDir, 'resources', 'app.asar.unpacked'), electronPlatformName);
-  if (windows && !fs.existsSync(nativeReader)) throw new Error('Release is missing the compiled preview reader');
+  if (!fs.existsSync(nativeReader)) throw new Error('Release is missing the compiled preview reader');
   if (!fs.existsSync(path.join(appOutDir, 'resources', 'plugin', 'mxbm_presence.dlo'))) throw new Error('Release is missing the CoreMX game plugin');
   if (fs.existsSync(path.join(appOutDir, 'resources', 'plugin', 'frostmod'))) throw new Error('Release must not bundle FrostMod');
   if (windows) for (const name of ['7z.exe', '7z.dll', 'License.txt']) if (!fs.existsSync(path.join(appOutDir, 'resources', '7zip', name))) throw new Error(`Release is missing the bundled 7-Zip (${name})`);
