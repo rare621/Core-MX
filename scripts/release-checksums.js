@@ -16,6 +16,11 @@ if (!serverVersion) throw new Error('Could not read online service version');
 const serverArchive = `CoreMX-server-v${serverVersion}.zip`;
 if (fs.existsSync(path.join(dir, serverArchive))) files.push(serverArchive);
 if (fs.existsSync(path.join(dir, 'latest.yml'))) files.push('latest.yml');
+const linuxFiles = [`CoreMX-${version}-x86_64.AppImage`, `CoreMX-${version}-x64.tar.gz`];
+for (const file of linuxFiles) if (fs.existsSync(path.join(dir, file))) files.push(file);
+const linuxUpdate = path.join(dir, 'latest-linux.yml');
+if (linuxFiles.some((file) => files.includes(file)) && fs.existsSync(linuxUpdate)
+    && new RegExp(`^version: ${version.replace(/\./g, '\\.')}$`, 'm').test(fs.readFileSync(linuxUpdate, 'utf8'))) files.push('latest-linux.yml');
 const lines = files.map((file) => `${crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, file))).digest('hex')}  ${file}`);
 fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), lines.join('\n') + '\n');
 console.log(`Checksums written for ${files.length} release file(s)`);
