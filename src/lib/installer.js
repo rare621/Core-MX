@@ -6,6 +6,7 @@ const os = require('os');
 const { isBodyPaint, paintKind } = require('./paint-compat');
 const layout = require('./rider-layout');
 const bikeLivery = require('./bike-livery');
+const platform = require('./platform');
 
 const TRACK_TYPES = ['motocross', 'supercross', 'enduro', 'supermoto'];
 const TOP = new Set(['bikes', 'tracks', 'rider', 'tyres', 'misc']);
@@ -772,7 +773,9 @@ async function apply(p, rootDir, { signal, rollbackDir } = {}) {
   for (const e of p.entries) {
     check();
     if (!e.dest) continue;
-    const to = path.join(rootDir, e.dest);
+    // Linux: write into the folder already there whatever its case (the game under Proton ignores case).
+    const dest = platform.matchCase(rootDir, e.dest);
+    const to = path.join(rootDir, dest);
     if (!path.resolve(to).toLowerCase().startsWith(path.resolve(rootDir).toLowerCase() + path.sep)) continue; // never write outside the target folder
     await fsp.mkdir(path.dirname(to), { recursive: true });
     let previous = null;
@@ -789,7 +792,7 @@ async function apply(p, rootDir, { signal, rollbackDir } = {}) {
     check();
     const now = new Date();
     await fsp.utimes(to, now, now).catch(() => {}); // Windows copy keeps the archive's old dates
-    written.push(e.dest);
+    written.push(dest);
   }
   return written;
   } catch (error) {

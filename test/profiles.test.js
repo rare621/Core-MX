@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 let running = false;
 mock.method(require('node:child_process'), 'execFile', (_exe, _args, _opts, done) => done(null, running ? '"mxbikes.exe","123"' : ''));
+mock.method(require('../src/lib/platform'), 'isGameRunning', async () => running);
 const profile = require('../src/lib/profile');
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mxb-profiles-'));

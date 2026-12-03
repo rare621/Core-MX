@@ -1,10 +1,12 @@
 const { execFile } = require('child_process');
+const platform = require('./platform');
 const cache = new Map();
 function ping(ip) {
   return new Promise((resolve) => {
-    execFile('ping.exe', ['-n', '1', '-w', '1000', ip], { windowsHide: true, timeout: 1800, encoding: 'utf8' }, (error, stdout) => {
-      const match = String(stdout).match(/[=<]\s*(\d+)\s*ms/i);
-      resolve(!error && match ? Number(match[1]) : null);
+    const [cmd, args] = platform.pingCommand(ip);
+    execFile(cmd, args, { windowsHide: true, timeout: 1800, encoding: 'utf8' }, (error, stdout) => {
+      const ms = platform.pingMs(stdout);
+      resolve(!error && ms != null ? ms : null);
     });
   });
 }

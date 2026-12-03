@@ -50,7 +50,8 @@ function evaluate(data) {
 }
 
 async function check(exe) {
-  if (process.platform !== 'win32' || !exe) return { state: 'unknown', detail: 'MX Bikes was not found' };
+  if (process.platform !== 'win32') return { state: 'unknown', detail: 'Firewall: not checked on Linux (if you use one, allow UDP on your server port)' };
+  if (!exe) return { state: 'unknown', detail: 'MX Bikes was not found' };
   try { return evaluate(await read(exe)); } catch { return { state: 'unknown', detail: 'Windows Firewall could not be read' }; }
 }
 

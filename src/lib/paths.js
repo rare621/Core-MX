@@ -1,9 +1,15 @@
 // Locating the MX Bikes user folder and external tools.
 const fs = require('fs');
 const path = require('path');
+const platform = require('./platform');
 
-// Every place Windows may keep Documents (moved to another drive, or OneDrive in its variants).
+// Every place Windows may keep Documents (moved to another drive, or OneDrive in its variants). On
+// Linux: the Documents folder of the game's Proton prefix in each Steam library, then the home one.
 function userDirCandidates(documentsDir) {
+  if (!platform.isWindows) {
+    const docs = [...steamLibraries().map(platform.protonDocuments), documentsDir, path.join(require('os').homedir(), 'Documents')];
+    return [...new Set(docs.filter(Boolean).map((d) => path.join(d, 'PiBoSo', 'MX Bikes')))];
+  }
   const home = process.env.USERPROFILE || '';
   const docs = [documentsDir, path.join(home, 'Documents'), process.env.OneDrive && path.join(process.env.OneDrive, 'Documents'),
     process.env.OneDriveConsumer && path.join(process.env.OneDriveConsumer, 'Documents'), process.env.OneDriveCommercial && path.join(process.env.OneDriveCommercial, 'Documents'),
@@ -33,6 +39,7 @@ function findExe(list) {
 // 7-Zip ships with CoreMX (vendor/7zip: 7z.exe + 7z.dll, packaged as resources/7zip), so .zip, .rar
 // and .7z mods unpack without installing anything. A 7-Zip the player installed is the fallback.
 function bundledSevenZip() {
+  if (!platform.isWindows) return findExe([process.resourcesPath && path.join(process.resourcesPath, '7zip', '7zz')]);
   return findExe([
     process.resourcesPath && path.join(process.resourcesPath, '7zip', '7z.exe'),
     path.join(__dirname, '..', '..', 'vendor', '7zip', '7z.exe'),
@@ -40,6 +47,7 @@ function bundledSevenZip() {
 }
 
 function detectSevenZip() {
+  if (!platform.isWindows) return bundledSevenZip() || platform.onPath(['7zz', '7z', '7za']);
   return findExe([
     bundledSevenZip(),
     'C:\\Program Files\\7-Zip\\7z.exe',
@@ -49,6 +57,7 @@ function detectSevenZip() {
 }
 
 function detectUnrar() {
+  if (!platform.isWindows) return platform.onPath(['unrar']);
   return findExe([
     'C:\\Program Files\\WinRAR\\UnRAR.exe',
     'C:\\Program Files (x86)\\WinRAR\\UnRAR.exe',
@@ -56,12 +65,20 @@ function detectUnrar() {
 }
 
 function detectTar() {
+  // Only bsdtar opens .zip/.rar; GNU tar (the usual Linux tar) does not.
+  if (!platform.isWindows) return platform.onPath(['bsdtar']);
   return findExe([path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')]);
 }
 
 const MXB_APPID = '655500';
 
 function steamRoot() {
+  if (!platform.isWindows) {
+    for (const dir of platform.linuxSteamRoots()) {
+      try { if (fs.existsSync(path.join(dir, 'steamapps'))) return fs.realpathSync(dir); } catch {}
+    }
+    return null;
+  }
   try {
     const { execFileSync } = require('child_process');
     for (const key of ['HKCU\\Software\\Valve\\Steam', 'HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam']) {
@@ -75,20 +92,27 @@ function steamRoot() {
   return findExe(['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam']);
 }
 
-// Finds the MX Bikes game install (folder with mxbikes.exe) across all Steam libraries.
-function detectGameInstallDir() {
+// Every Steam library folder: Steam's own, then those in libraryfolders.vdf (on Windows also the
+// usual folders on each drive).
+function steamLibraries() {
   const root = steamRoot();
   const libs = new Set();
   if (root) {
     libs.add(root);
     try {
       const vdf = fs.readFileSync(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8');
-      for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/g)) libs.add(m[1].replace(/\\\\/g, '\\'));
+      for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/g)) libs.add(platform.isWindows ? m[1].replace(/\\\\/g, '\\') : m[1]);
     } catch {}
   }
-  for (const d of ['C', 'D', 'E', 'F', 'G', 'H']) {
+  if (platform.isWindows) for (const d of ['C', 'D', 'E', 'F', 'G', 'H']) {
     libs.add(`${d}:\\SteamLibrary`); libs.add(`${d}:\\Steam`); libs.add(`${d}:\\Program Files (x86)\\Steam`);
   }
+  return [...libs];
+}
+
+// Finds the MX Bikes game install (folder with mxbikes.exe) across all Steam libraries.
+function detectGameInstallDir() {
+  const libs = steamLibraries();
   for (const lib of libs) {
     const acf = path.join(lib, 'steamapps', `appmanifest_${MXB_APPID}.acf`);
     if (!fs.existsSync(acf)) continue;
@@ -113,17 +137,18 @@ function findGameExe(installDir) {
 }
 
 // MX Bikes can keep mods in another folder: global.ini [mods] folder=<path>. Returns that absolute
-// path, or '' when the game uses its default (mods next to the profiles).
-function modsFolderFromGlobalIni(text) {
+// path, or '' when the game uses its default (mods next to the profiles). On Linux the game's
+// Windows path becomes the folder on this PC (userDir: the game's user folder, in its Proton prefix).
+function modsFolderFromGlobalIni(text, userDir = '') {
   let section = '';
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.trim();
     const head = line.match(/^\[(.+)\]$/);
     if (head) { section = head[1].trim().toLowerCase(); continue; }
     const m = section === 'mods' && line.match(/^folder\s*=\s*(.*)$/i);
-    if (m) { const value = m[1].trim().replace(/^"(.*)"$/, '$1'); return /^([a-z]:[\\/]|\\\\)/i.test(value) ? value : ''; }
+    if (m) { const value = m[1].trim().replace(/^"(.*)"$/, '$1'); return /^([a-z]:[\\/]|\\\\)/i.test(value) ? platform.fromGamePath(value, userDir) : ''; }
   }
   return '';
 }
 
-module.exports = { bundledSevenZip, modsFolderFromGlobalIni, steamRoot, detectGameUserDir, userDirScore, userDirCandidates, detectGameInstallDir, findGameExe, detectSevenZip, detectUnrar, detectTar, MXB_APPID };
+module.exports = { steamLibraries, bundledSevenZip, modsFolderFromGlobalIni, steamRoot, detectGameUserDir, userDirScore, userDirCandidates, detectGameInstallDir, findGameExe, detectSevenZip, detectUnrar, detectTar, MXB_APPID };
