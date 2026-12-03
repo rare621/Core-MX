@@ -19,6 +19,7 @@ test('deleted gear clears its install record while surviving paints, disabled mo
   const after = records.prune(before, missing);
   assert.equal(after.gone, undefined);
   assert.deepEqual(after.partial.files, ['remaining.pnt']);
+  assert.deepEqual(after.partial.removedFiles, ['deleted.pnt'], 'partly removed: Updates offers Reinstall');
   assert.equal(after.disabled, before.disabled); assert.equal(after.graphics, before.graphics);
   assert.equal((await records.missingFiles(before, { modsDir: path.join(root, 'offline-drive'), disabledDir })).size, 0);
 });

@@ -249,11 +249,17 @@ function gearFamilyBase(it) {
 }
 // Synced from friends: gear from one MXB Mods download (a pack: Shoei Mega Pack, Bell Moto 10's...)
 // is one card. A pack installs every variant, while the friend wears one; the card opens the list.
-const KIND_WORD = { helmets: ['helmet', 'helmets'], paints: ['kit', 'kits'], gloves: ['glove', 'gloves'], boots: ['boots', 'boots'], 'boots paints': ['boots paint', 'boots paints'], protections: ['protector', 'protectors'], goggles: ['goggles', 'goggles'], riders: ['rider model', 'rider models'] };
+const PACK_KINDS = [[/helmets\/[^/]+\/paints$/, ['helmet paint', 'helmet paints']], [/goggles$/, ['goggles', 'goggles']], [/boots\/[^/]+\/paints$|boots paints$/, ['boot paint', 'boot paints']],
+  [/protections\/[^/]+\/paints$/, ['protector paint', 'protector paints']], [/helmets$/, ['helmet', 'helmets']], [/boots$/, ['pair of boots', 'pairs of boots']], [/protections$/, ['protector', 'protectors']],
+  [/gloves$/, ['glove', 'gloves']], [/paints$/, ['kit', 'kits']], [/riders$/, ['rider model', 'rider models']]];
+function packKind(i) {
+  if (i.group === 'bikePaints') return ['livery', 'liveries'];
+  const sub = String(i.sub || '');
+  return (PACK_KINDS.find(([re]) => re.test(sub)) || [null, ['item', 'items']])[1];
+}
 function packWord(items) {
-  const kinds = [...new Set(items.map((i) => (i.group === 'bikePaints' ? 'bike paints' : gearName(i))))];
-  if (kinds.length !== 1) return `${items.length} items`;
-  const w = KIND_WORD[kinds[0]] || (kinds[0] === 'bike paints' ? ['livery', 'liveries'] : ['item', 'items']);
+  const kinds = [...new Set(items.map((i) => packKind(i)[1]))];
+  const w = kinds.length === 1 ? packKind(items[0]) : ['item', 'items'];
   return `${items.length} ${w[items.length === 1 ? 0 : 1]}`;
 }
 // Which friend wears this exact item now (from their shared outfits), or ''.
@@ -3362,25 +3368,45 @@ document.addEventListener('click', async (e) => {
 });
 
 // ---------- installed / updates ----------
+// What an install is, in a word, from where its files went.
+function installKind(files) {
+  const f = (files || []).map((x) => String(x).replace(/\\/g, '/').toLowerCase());
+  const has = (re) => f.some((x) => re.test(x));
+  if (has(/^tracks\//)) return 'Track';
+  if (has(/^bikes\/[^/]+\/paints\//) && !has(/^bikes\/[^/]+\.pkz$|^bikes\/[^/]+\/[^/]+\.(edf|ini)$/)) return 'Livery';
+  if (has(/^bikes\//)) return 'Bike';
+  if (has(/helmets\/[^/]+\/(paints|goggles)\//)) return 'Helmet paint';
+  if (has(/helmets\//)) return 'Helmet';
+  if (has(/boots\//)) return 'Boots';
+  if (has(/protections\//)) return 'Protector';
+  if (has(/gloves\//)) return 'Gloves';
+  if (has(/^rider\/riders\/[^/]+\/paints\/|^rider\/paints\//)) return 'Rider kit';
+  if (has(/^rider\/riders\//)) return 'Rider model';
+  if (has(/^tyres\//)) return 'Tyres';
+  if (has(/^(game|user):/)) return 'Graphics';
+  if (has(/plugins\//)) return 'Plugin';
+  return 'Mod';
+}
+// Downloads → Updates: only mods with an update, and installs whose files were partly deleted.
 async function renderInstalled(c) {
   S.installs = await api.invoke('installs:list');
-  const recs = Object.entries(S.installs).sort((a, b) => b[1].installedAt - a[1].installedAt);
+  // Look for updates by itself when the tab opens (at most every 30 minutes).
+  if (!S.updatesAt || Date.now() - S.updatesAt > 30 * 60 * 1000) {
+    S.updatesAt = Date.now();
+    api.invoke('installs:checkUpdates').then((u) => { S.updates = u; renderRail(); if (S.view === 'downloads' && S.dlTab === 'updates' && $('#updatesList')) renderInstalled($('#content')); }).catch(() => { S.updatesAt = 0; });
+  }
   const upd = new Map((S.updates || []).map((u) => [u.id, u]));
+  const rows = Object.entries(S.installs).map(([key, r]) => ({ key, r, u: r.postId && upd.get(r.postId), partly: (r.removedFiles || []).length > 0 })).filter((x) => x.u || x.partly)
+    .sort((a, b) => (b.u ? 1 : 0) - (a.u ? 1 : 0) || String(a.r.title).localeCompare(String(b.r.title)));
+  const checking = !S.updates;
   c.innerHTML = `<div class="view"><div class="main">
-    <div class="toolbar"><h2>Downloads</h2>${dlTabs("updates")}<span class="sub">${recs.length} installed with this app</span><div class="grow"></div>
-      <button class="btn btn-primary" data-act="check-updates">${icon('refresh')}Check for updates</button></div>
-    <div class="scroller"><div class="jobs">
-      ${S.updates && !S.updates.length ? `<div class="notice ok">${icon('check')}<div>Everything is up to date.</div></div>` : ''}
-      ${S.updates && S.updates.length ? `<div class="notice warn">${icon('refresh')}<div>${S.updates.length} mod${S.updates.length > 1 ? 's have' : ' has'} been updated on mxb-mods.com since you installed ${S.updates.length > 1 ? 'them' : 'it'}.</div></div>` : ''}
-      ${recs.length ? recs.map(([key, r]) => {
-        const u = r.postId && upd.get(r.postId);
-        return `<div class="inst ${u ? 'update' : ''}">${r.image ? `<img src="${esc(r.image)}" alt="">` : '<div class="noimg"></div>'}
-          <div style="min-width:0"><div class="t">${esc(r.title)}</div><div class="m">${r.files.length} file(s) · installed ${timeAgo(r.installedAt)}${u ? ` · <span style="color:var(--accent-2)">updated ${fmtDate(u.modified)}</span>` : ''}</div>
-            <div class="m mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.files.slice(0, 3).join(', '))}${r.files.length > 3 ? '…' : ''}</div></div>
-          <div class="jactions">${u ? `<button class="btn btn-primary btn-sm" data-update="${r.postId}">${icon('download')}Update</button>` : ''}
-            ${r.link ? `<button class="btn btn-sm" data-open="${esc(r.link)}">${icon('external')}Page</button>` : ''}
-            <button class="btn btn-sm btn-danger" data-uninstall="${esc(key)}">${icon('trash')}Uninstall</button></div></div>`;
-      }).join('') : `<div class="empty"><div>${icon('refresh')}<h3>Nothing installed via Manager yet</h3><div>Mods you install from the Browse tab are tracked here so you can update or cleanly uninstall them.</div></div></div>`}
+    <div class="toolbar"><h2>Downloads</h2>${dlTabs("updates")}<span class="sub">${rows.length ? `${rows.length} to update` : ''}</span><div class="grow"></div>
+      <button class="btn" data-act="check-updates">${icon('refresh')}Check now</button></div>
+    <div class="scroller"><div class="jobs" id="updatesList">
+      ${rows.length ? rows.map(({ key, r, u, partly }) => `<div class="upd-row">${r.image ? `<img src="${esc(r.image)}" alt="">` : `<div class="noimg">${icon('box')}</div>`}
+          <div class="upd-txt"><div class="t">${esc(r.title)}</div><div class="m"><span class="upd-kind">${esc(installKind([...(r.files || []), ...(r.removedFiles || [])]))}</span>${u ? `Updated on MXB Mods ${fmtDate(u.modified)}` : `Partly removed: ${r.removedFiles.length} file${r.removedFiles.length === 1 ? '' : 's'} deleted outside CoreMX`}</div></div>
+          <div class="jactions">${r.postId > 0 ? `<button class="btn btn-primary btn-sm" data-update="${r.postId}">${icon('download')}${u ? 'Update' : 'Reinstall'}</button>` : r.link ? `<button class="btn btn-sm" data-open="${esc(r.link)}">${icon('external')}${u ? 'Update' : 'Reinstall'}</button>` : ''}</div></div>`).join('')
+        : checking ? `<div class="loadmore"><div class="spinner"></div></div>` : `<div class="empty"><div>${icon('check')}<h3>Everything is up to date</h3><div>Mods you installed with CoreMX are checked for new versions on MXB Mods. Anything that needs an update shows here.</div></div></div>`}
     </div></div></div></div>`;
 }
 
@@ -3858,7 +3884,7 @@ document.addEventListener('click', async (e) => {
     case 'clear-jobs': S.jobs = new Map((await api.invoke('jobs:clearHistory')).map((j) => [j.id, j])); renderDownloads($('#content')); renderRail(); toast('Completed history cleared. Installed files were kept.', 'ok'); break;
     case 'check-updates': {
       a.disabled = true; a.innerHTML = `<div class="spinner" style="width:15px;height:15px"></div>Checking…`;
-      try { S.updates = await api.invoke('installs:checkUpdates'); } catch (err) { toast(esc(err.message), 'err'); }
+      try { S.updates = await api.invoke('installs:checkUpdates'); S.updatesAt = Date.now(); } catch (err) { toast(esc(err.message), 'err'); }
       renderRail(); renderInstalled($('#content'));
       break;
     }

@@ -29,7 +29,9 @@ function prune(records, missing) {
   return Object.fromEntries(Object.entries(records).flatMap(([id, record]) => {
     const files = (record.files || []).filter((file) => !missing.has(key(file)));
     if (files.length === (record.files || []).length) return [[id, record]];
-    return files.length ? [[id, { ...record, files }]] : [];
+    // Some files gone: the install is "partly removed" (Downloads → Updates offers Reinstall).
+    const removed = (record.files || []).filter((file) => missing.has(key(file)));
+    return files.length ? [[id, { ...record, files, removedFiles: [...new Set([...(record.removedFiles || []), ...removed])].slice(0, 200) }]] : [];
   }));
 }
 module.exports = { missingFiles, prune, key };

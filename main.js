@@ -548,6 +548,86 @@ async function trash(ids) {
   return { errors };
 }
 
+// ---------- hand-installed mods, recognised by fingerprint ----------
+// Gear and tracks with no CoreMX install record are fingerprinted once (SHA-256, remembered by size and
+// modified time) and looked up in the shared catalog by key; the fingerprint is matched here, on this PC.
+// An exact match gets an install record for that MXB Mods download: update checks, friend sync links and
+// Reinstall then work as if CoreMX had installed it. No match: left alone, looked at again after a day.
+// Recognised records never report to the catalog (catalogReports skips them): only real installs teach it.
+const RECOGNIZE_AGAIN = 24 * 3600 * 1000, RECOGNIZE_HASH_PER_RUN = 300;
+let recognizing = false;
+async function recognizeHandInstalled() {
+  if (recognizing || !online || !lastScan || !online.status().service.connected) return;
+  recognizing = true;
+  try {
+    const lower = (f) => String(f).replace(/\\/g, '/').toLowerCase();
+    const installs = store.get('installs') || {};
+    const covered = new Set(Object.values(installs).flatMap((r) => r.files || []).map(lower));
+    const received = new Set(Object.keys((store.get('online') || {}).received || {}).map(lower));
+    const tracks = await online.serviceHas('catalog-tracks');
+    const state = { ...(store.get('recognized') || {}) };
+    const now = Date.now(), due = [];
+    let hashed = 0;
+    for (const it of lastScan.items) {
+      if (it.disabled) continue;
+      for (const part of it.parts || []) {
+        const rel = String(part).replace(/\\/g, '/');
+        if (!/\.(pkz|pnt)$/i.test(rel) || covered.has(lower(rel)) || received.has(lower(rel))) continue;
+        const key = gearKeys.keysForFile(rel)[0] || (tracks ? gearKeys.trackKeys([rel])[0] : null);
+        if (!key) continue;
+        const abs = path.resolve(modsDir(), rel);
+        if (!insideRoots(abs)) continue;
+        const st = await fsp.stat(abs).catch(() => null);
+        if (!st || !st.isFile() || st.size > 2048 * 1048576) continue;
+        const stamp = st.size + ':' + Math.round(st.mtimeMs);
+        let rec = state[lower(rel)];
+        if (!rec || rec.stamp !== stamp) {
+          if (hashed >= RECOGNIZE_HASH_PER_RUN) continue;   // the rest on the next run
+          rec = state[lower(rel)] = { stamp, sha: await fileSha256(abs), key, checkedAt: 0 };
+          hashed++;
+        }
+        if (now - (rec.checkedAt || 0) > RECOGNIZE_AGAIN) due.push({ rel, key: rec.key || key, sha: rec.sha, mtime: st.mtimeMs });
+      }
+    }
+    // Forget files that are gone.
+    const present = new Set(lastScan.items.flatMap((i) => (i.parts || []).map(lower)));
+    for (const k of Object.keys(state)) if (!present.has(k)) delete state[k];
+    const found = [];
+    for (let i = 0; i < due.length; i += 40) {
+      const batch = due.slice(i, i + 40);
+      const matches = await online.catalogLookup([...new Set(batch.map((d) => d.key))]).catch(() => null);
+      if (!matches) break;   // signed out or the service is down: try again later
+      for (const d of batch) {
+        state[lower(d.rel)].checkedAt = Date.now();
+        const hit = (matches[d.key] || []).filter((e) => (e.shas || []).includes(d.sha)).sort((a, b) => (b.background - a.background) || (b.votes - a.votes))[0];
+        if (hit && /^https:\/\/mxb-mods\.com\//i.test(String(hit.link || ''))) found.push({ ...d, hit });
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    store.set('recognized', state);
+    if (!found.length) return;
+    const posts = new Map((await site.postsByIds([...new Set(found.map((f) => Number(f.hit.postId)).filter((n) => n > 0))]).catch(() => [])).map((p) => [p.id, p]));
+    store.update('installs', (all) => {
+      const next = { ...(all || {}) };
+      for (const f of found) {
+        const id = `found:${f.hit.postId}:${crypto.createHash('sha1').update(String(f.hit.download || '')).digest('hex').slice(0, 10)}`;
+        const post = posts.get(Number(f.hit.postId));
+        const rec = next[id] || { title: f.hit.title || post?.title || 'MXB Mods download', postId: Number(f.hit.postId), link: f.hit.link, image: post?.image || '', source: f.hit.download || '', files: [], downloads: {}, gearShas: {}, installedAt: Math.round(f.mtime) || Date.now(), recognized: true };
+        if (!rec.files.includes(f.rel)) rec.files = [...rec.files, f.rel];
+        if (rec.source) rec.downloads = { [rec.source]: rec.files };
+        rec.gearShas = { ...(rec.gearShas || {}), [f.key]: f.sha };
+        // The newest file the download gives: up to date. An older one: Updates offers the new version.
+        const old = f.hit.latest && f.hit.latest !== f.sha;
+        rec.siteModified = old || rec.outdated ? '1970-01-01T00:00:00' : post?.modified || rec.siteModified || '';
+        if (old) rec.outdated = true;
+        next[id] = rec;
+      }
+      return next;
+    });
+    console.log(`Recognised ${found.length} hand-installed file${found.length === 1 ? '' : 's'} by fingerprint`);
+    send('library:changed', { background: true });
+  } finally { recognizing = false; }
+}
 async function reconcileInstallRecords() {
   const records = require('./src/lib/install-records');
   const before = store.get('installs');
@@ -731,7 +811,8 @@ const gearKeys = require('./src/lib/gear-keys');
 // tracks: the service keeps tracks too (v31 'catalog-tracks'); an older one would drop them while
 // the install still counted as reported.
 async function catalogReports(rec, cache, changed = {}, tracks = false) {
-  if (!rec || rec.shopKey || !Number(rec.postId) || !/^https:\/\/mxb-mods\.com\//i.test(String(rec.link || ''))) return [];
+  // Recognised by fingerprint (not installed through CoreMX): never reported, only real installs teach the catalog.
+  if (!rec || rec.recognized || rec.shopKey || !Number(rec.postId) || !/^https:\/\/mxb-mods\.com\//i.test(String(rec.link || ''))) return [];
   const per = rec.downloads && Object.keys(rec.downloads).length ? Object.entries(rec.downloads) : rec.source ? [[rec.source, rec.files]] : [];
   const out = [];
   for (const [download, files] of per) {
@@ -2447,6 +2528,29 @@ function createWindow() {
   if (process.env.MXB_DEBUG_SHOT) debugShots();
 }
 
+// ---------- background rescan of the mods folder (src/lib/mods-watch.js) ----------
+// Mods added, deleted or renamed outside CoreMX (File Explorer, a file manager, another tool) show up by
+// themselves. The window is only told when the scan or the install records actually changed.
+let modsWatcher = null;
+async function backgroundRescan() {
+  if (!modsDir() || !fs.existsSync(modsDir())) return;
+  const recordsBefore = JSON.stringify(store.get('installs'));
+  await reconcileInstallRecords();
+  const before = lastScan ? modsWatchLib.scanSignature(lastScan.items) : null;
+  await scan();
+  const changed = (before !== null && before !== modsWatchLib.scanSignature(lastScan.items)) || recordsBefore !== JSON.stringify(store.get('installs'));
+  if (changed) send('library:changed', { background: true });
+  recognizeHandInstalled().catch((e) => console.warn('Recognising mods:', e.message));
+}
+const modsWatchLib = require('./src/lib/mods-watch');
+function startModsWatch() {
+  modsWatcher = modsWatchLib.createModsWatch({ roots: () => [modsDir(), disabledDir()].filter(Boolean), rescan: backgroundRescan });
+  modsWatcher.start();
+  // The full rescan when CoreMX starts, in the background once the window has its first scan.
+  setTimeout(() => modsWatcher.now(), 10000).unref();
+  mainWin?.on('focus', () => modsWatcher.focus());
+}
+
 // Dev-only: run scripted steps in the renderer and save screenshots (MXB_DEBUG_SHOT=dir, MXB_DEBUG_STEPS=json file).
 async function debugShots() {
   const outDir = process.env.MXB_DEBUG_SHOT;
@@ -2519,6 +2623,7 @@ app.whenReady().then(async () => {
   await fsp.rm(path.join(app.getPath('userData'), 'staging'), { recursive: true, force: true }).catch(() => {});
   createWindow();
   watchServerList();
+  startModsWatch();
   online = onlineSvc.create({
     store, appDir: app.isPackaged ? process.resourcesPath : __dirname,
     userDir: () => gameDataDir(), installDir: () => store.get('settings').gameInstallDir,

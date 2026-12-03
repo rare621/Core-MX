@@ -787,3 +787,9 @@ body[data-background="slate"] .content { background: rgba(12, 13, 17, .43); }
 .credit-role { font-size: 12.5px; color: var(--accent); margin-bottom: 6px; }
 .credit-txt p { margin: 6px 0 0; line-height: 1.5; }
 .m.credit-wrap { display: block; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.45; margin-top: 3px; }
+/* Downloads → Updates: only mods with an update */
+.upd-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 10px; border-radius: 14px; background: rgba(255, 255, 255, .04); box-shadow: var(--hairline); }
+.upd-row > img, .upd-row > .noimg { width: 64px; height: 48px; border-radius: 10px; object-fit: cover; background: rgba(255, 255, 255, .06); display: grid; place-items: center; color: var(--text-3, #8b8d95); }
+.upd-txt .t { font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upd-txt .m { font-size: 12.5px; color: var(--text-2); margin-top: 3px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.upd-kind { padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 11px; font-weight: 650; color: var(--text); }
