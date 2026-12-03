@@ -529,20 +529,27 @@ async function pruneEmptyDirs(dir) {
 }
 
 async function trash(ids) {
-  const errors = [];
+  const errors = [], trashed = new Set(), recordsLib = require('./src/lib/install-records');
   for (const id of ids) {
     const it = findItem(id);
     if (!it) continue;
     if (it.group === 'rider' && it.sub === 'riders') {
-      try { await deleteRiderModel(it.name, it.disabled); } catch (e) { errors.push(`${it.title}: ${e.message}`); }
+      try { await deleteRiderModel(it.name, it.disabled); trashed.add(recordsLib.key(`rider/riders/${it.name}`)); } catch (e) { errors.push(`${it.title}: ${e.message}`); }
       continue;
     }
     for (const part of it.parts) {
       const abs = path.join(rootFor(it.disabled), part);
       if (!part || !insideRootsStrict(abs)) { errors.push(`${it.title}: unsafe path skipped`); continue; }
-      try { await shell.trashItem(abs); } catch (e) { errors.push(`${it.title}: ${e.message}`); }
+      try { await shell.trashItem(abs); trashed.add(recordsLib.key(part)); } catch (e) { errors.push(`${it.title}: ${e.message}`); }
     }
   }
+  // Deleted here on purpose: those files leave their install records, so the install isn't "partly removed".
+  const gone = (f) => { const k = recordsLib.key(f); return [...trashed].some((t) => k === t || k.startsWith(t + '/')); };
+  if (trashed.size) store.update('installs', (all) => Object.fromEntries(Object.entries(all || {}).flatMap(([id, r]) => {
+    if (bikeSwaps.hasRecord(id) || !(r.files || []).some(gone)) return [[id, r]];
+    const files = r.files.filter((f) => !gone(f));
+    return files.length ? [[id, { ...r, files }]] : [];
+  })));
   await reconcileInstallRecords();
   send('library:changed', {});
   return { errors };
@@ -1092,6 +1099,9 @@ async function recordInstall(j, written) {
     hashes[planPrefix(j.plan) + entry.dest] = await pluginFiles.digest(entry.abs);
   }
   store.update('installs', (all) => {
+    // A real install of a mod that was recognised by fingerprint takes over from that record (otherwise
+    // the old "outdated" record would keep offering the update).
+    if (j.postId) for (const id of Object.keys(all)) if (all[id]?.recognized && Number(all[id].postId) === Number(j.postId)) delete all[id];
     const prev = all[key];
     all[key] = {
       postId: j.postId || null, shopKey: j.shopKey || null, title: j.title, link: j.link || null, image: j.image || null,

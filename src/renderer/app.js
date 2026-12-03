@@ -3393,12 +3393,14 @@ async function renderInstalled(c) {
   // Look for updates by itself when the tab opens (at most every 30 minutes).
   if (!S.updatesAt || Date.now() - S.updatesAt > 30 * 60 * 1000) {
     S.updatesAt = Date.now();
-    api.invoke('installs:checkUpdates').then((u) => { S.updates = u; renderRail(); if (S.view === 'downloads' && S.dlTab === 'updates' && $('#updatesList')) renderInstalled($('#content')); }).catch(() => { S.updatesAt = 0; });
+    const redraw = () => { renderRail(); if (S.view === 'downloads' && S.dlTab === 'updates' && $('#updatesList')) renderInstalled($('#content')); };
+    S.updatesError = null;
+    api.invoke('installs:checkUpdates').then((u) => { S.updates = u; redraw(); }).catch((err) => { S.updatesAt = Date.now() - 28 * 60 * 1000; S.updatesError = cleanErr(err); redraw(); });
   }
   const upd = new Map((S.updates || []).map((u) => [u.id, u]));
   const rows = Object.entries(S.installs).map(([key, r]) => ({ key, r, u: r.postId && upd.get(r.postId), partly: (r.removedFiles || []).length > 0 })).filter((x) => x.u || x.partly)
     .sort((a, b) => (b.u ? 1 : 0) - (a.u ? 1 : 0) || String(a.r.title).localeCompare(String(b.r.title)));
-  const checking = !S.updates;
+  const checking = !S.updates && !S.updatesError;
   c.innerHTML = `<div class="view"><div class="main">
     <div class="toolbar"><h2>Downloads</h2>${dlTabs("updates")}<span class="sub">${rows.length ? `${rows.length} to update` : ''}</span><div class="grow"></div>
       <button class="btn" data-act="check-updates">${icon('refresh')}Check now</button></div>
@@ -3406,7 +3408,7 @@ async function renderInstalled(c) {
       ${rows.length ? rows.map(({ key, r, u, partly }) => `<div class="upd-row">${r.image ? `<img src="${esc(r.image)}" alt="">` : `<div class="noimg">${icon('box')}</div>`}
           <div class="upd-txt"><div class="t">${esc(r.title)}</div><div class="m"><span class="upd-kind">${esc(installKind([...(r.files || []), ...(r.removedFiles || [])]))}</span>${u ? `Updated on MXB Mods ${fmtDate(u.modified)}` : `Partly removed: ${r.removedFiles.length} file${r.removedFiles.length === 1 ? '' : 's'} deleted outside CoreMX`}</div></div>
           <div class="jactions">${r.postId > 0 ? `<button class="btn btn-primary btn-sm" data-update="${r.postId}">${icon('download')}${u ? 'Update' : 'Reinstall'}</button>` : r.link ? `<button class="btn btn-sm" data-open="${esc(r.link)}">${icon('external')}${u ? 'Update' : 'Reinstall'}</button>` : ''}</div></div>`).join('')
-        : checking ? `<div class="loadmore"><div class="spinner"></div></div>` : `<div class="empty"><div>${icon('check')}<h3>Everything is up to date</h3><div>Mods you installed with CoreMX are checked for new versions on MXB Mods. Anything that needs an update shows here.</div></div></div>`}
+        : checking ? `<div class="loadmore"><div class="spinner"></div></div>` : !S.updates ? `<div class="empty"><div>${icon('alert')}<h3>Couldn't check for updates</h3><div>${esc(S.updatesError || '')}</div></div></div>` : `<div class="empty"><div>${icon('check')}<h3>Everything is up to date</h3><div>Mods you installed with CoreMX are checked for new versions on MXB Mods. Anything that needs an update shows here.</div></div></div>`}
     </div></div></div></div>`;
 }
 

@@ -802,9 +802,14 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
   async function signOut({ deleteAccount = false } = {}) {
     const c = cfg(), token = c.token || c.savedToken;
     if (token) {
-      const v32 = await serviceHas('devices');
-      if (v32) await jsonCall('POST', '/v1/signout', { deleteAccount: !!deleteAccount }, token);
-      else if (deleteAccount) await jsonCall('POST', '/v1/unregister', {}, token);
+      // A plain sign-out still happens here when the service can't be reached (the PC then shows in
+      // Your PCs on the other PC until it's signed out there); deleting the account needs the service.
+      const tell = async () => {
+        const v32 = await serviceHas('devices');
+        if (v32) await jsonCall('POST', '/v1/signout', { deleteAccount: !!deleteAccount }, token);
+        else if (deleteAccount) await jsonCall('POST', '/v1/unregister', {}, token);
+      };
+      if (deleteAccount) await tell(); else await tell().catch(() => {});
     }
     setCfg({ token: null, id: null, savedToken: null, savedId: null, verified: null, optedOut: true });
     device = null; adminKey = ''; needsSignIn = false;
