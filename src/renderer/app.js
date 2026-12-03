@@ -248,8 +248,41 @@ function gearFamilyBase(it) {
   while (words.length - cut > 2 && PAINT_VARIANT_WORDS.has(words[words.length - 1 - cut].toLowerCase())) cut++;
   return cut ? words.slice(0, -cut).join(' ') : '';
 }
+// Synced from friends: gear from one MXB Mods download (a pack: Shoei Mega Pack, Bell Moto 10's...)
+// is one card. A pack installs every variant, while the friend wears one; the card opens the list.
+const KIND_WORD = { helmets: ['helmet', 'helmets'], paints: ['kit', 'kits'], gloves: ['glove', 'gloves'], boots: ['boots', 'boots'], 'boots paints': ['boots paint', 'boots paints'], protections: ['protector', 'protectors'], goggles: ['goggles', 'goggles'], riders: ['rider model', 'rider models'] };
+function packWord(items) {
+  const kinds = [...new Set(items.map((i) => (i.group === 'bikePaints' ? 'bike paints' : gearName(i))))];
+  if (kinds.length !== 1) return `${items.length} items`;
+  const w = KIND_WORD[kinds[0]] || (kinds[0] === 'bike paints' ? ['livery', 'liveries'] : ['item', 'items']);
+  return `${items.length} ${w[items.length === 1 ? 0 : 1]}`;
+}
+// Which friend wears this exact item now (from their shared outfits), or ''.
+function syncedWornBy(it) {
+  const name = String(it.name || '').toLowerCase();
+  for (const f of (S.live && S.live.status && S.live.status.paintSync && S.live.status.paintSync.friends) || []) {
+    const values = [...(f.items || []), ...(f.equipped || [])].map((x) => String(x && x.value || '').toLowerCase());
+    if (name && values.includes(name)) return f.name || '';
+  }
+  return '';
+}
+function syncedPacks(items) {
+  const packs = new Map();
+  for (const it of items) if (it.synced && it.post && it.post.id && !it.family) (packs.get(it.post.id) || packs.set(it.post.id, []).get(it.post.id)).push(it);
+  const result = [], used = new Set();
+  for (const it of items) {
+    const list = it.synced && it.post && packs.get(it.post.id);
+    if (!list || list.length < 2) { result.push(it); continue; }
+    if (used.has(it.post.id)) continue;
+    used.add(it.post.id);
+    const worn = list.find((i) => syncedWornBy(i)) || list[0];
+    result.push({ ...worn, id: `family:pack:${it.post.id}`, name: it.post.title, title: it.post.title || worn.title, family: list, variantCount: list.length, pack: true, packWord: packWord(list) });
+  }
+  return result;
+}
 function compactGearItems(items) {
   if (S.lib.scope !== 'rider') return items;
+  if (currentTab().id === 'synced') return syncedPacks(items);
   const families = new Map();
   for (const it of items) {
     const base = gearFamilyBase(it);
@@ -565,6 +598,7 @@ function cardMeta(it) {
   if (it.group === 'bikePaints') return [esc(it.bikeTitle || bikeTitle(it.bike)), it.cc && `${esc(it.cc)}cc`].filter(Boolean).join('<span class="dot"></span>');
   if (it.group === 'bikes') { if (it.cc) bits.push(it.cc === 'Electric' ? 'Electric' : `${it.cc}cc`); if (it.bikeClass) bits.push(it.bikeClass); if (it.paints) bits.push(`${it.paints} paint${it.paints > 1 ? 's' : ''}`); }
   else if (it.group === 'tracks') bits.push(esc((it.info && it.info.author) || it.label));
+  else if (it.pack) { bits.push(esc(it.packWord)); if (it.synced && it.synced.from) bits.push(`for ${esc(it.synced.from)}`); }
   else { bits.push(esc(it.label.replace(' · old layout', ''))); if (it.variantCount) bits.push(`${it.variantCount} colourways`); else if (it.paints) bits.push(`${it.paints} paints`); }
   return bits.join('<span class="dot"></span>');
 }
@@ -581,7 +615,7 @@ function badgesHtml(it) {
 
 function cardHtml(it) {
   const sel = S.selected.has(it.id);
-  return `<div class="card ${sel ? 'selected' : ''} ${it.disabled ? 'is-disabled' : ''}" data-item="${esc(it.id)}">
+  return `<div class="card ${sel ? 'selected' : ''} ${it.disabled ? 'is-disabled' : ''} ${it.pack ? 'pack-card' : ''}" data-item="${esc(it.id)}">${it.pack ? `<span class="pack-count">${it.variantCount}</span>` : ''}
     <div class="thumb">${thumbHtml(it)}<div class="badges">${badgesHtml(it)}</div>${it.favorite ? `<div class="fav-star">${icon('star')}</div>` : ''}
       <div class="card-check" data-check>${icon('check')}</div></div>
     <div class="card-body"><div class="card-title" title="${esc(it.title)}">${esc(it.title)}</div><div class="card-meta">${cardMeta(it)}</div></div></div>`;
@@ -766,7 +800,10 @@ document.addEventListener('click', (e) => {
 function openGearFamily(family) {
   const m = modal({
     title: esc(family.title), size: 'md',
-    body: `<p class="muted" style="margin-top:0">${family.variantCount} installed colourways. Choose one to view its files, image, or delete it.</p><div class="gear-family-grid">${family.family.map((it) => `<button class="gear-family-choice" data-family-item="${esc(it.id)}"><span class="gear-family-thumb">${thumbHtml(it)}</span><span><b>${esc(it.title)}</b><small>${esc(it.label)}</small></span>${icon('chevron')}</button>`).join('')}</div>`,
+    body: (family.pack
+      ? `<p class="muted" style="margin-top:0">One MXB Mods download with ${esc(family.packWord)}. CoreMX installed the whole pack so you can see ${family.synced && family.synced.from ? `<b>${esc(family.synced.from)}</b>'s` : 'your friend’s'} gear in game; each one is a separate file.</p>`
+      : `<p class="muted" style="margin-top:0">${family.variantCount} installed colourways. Choose one to view its files, image, or delete it.</p>`)
+      + `<div class="gear-family-grid">${family.family.map((it) => { const worn = family.pack && syncedWornBy(it); return `<button class="gear-family-choice" data-family-item="${esc(it.id)}"><span class="gear-family-thumb">${thumbHtml(it)}</span><span><b>${esc(it.title)}</b><small>${esc(it.label)}${worn ? ` · <span class="pack-worn">${esc(worn)} wears this</span>` : ''}${it.disabled ? ' · Off' : ''}</small></span>${icon('chevron')}</button>`; }).join('')}</div>`,
   });
   $('.modal-body', m).addEventListener('click', (e) => {
     const b = e.target.closest('[data-family-item]');
