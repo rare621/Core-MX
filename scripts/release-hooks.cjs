@@ -13,7 +13,10 @@ function releaseServiceUrl(value = '') {
 
 async function prepareResources(context) {
   const root = context.packager.projectDir;
-  if (!fs.existsSync(path.join(root, 'src', 'lib', 'native', 'coremx_reader.node'))) throw new Error('The compiled private preview reader is missing');
+  if (!fs.existsSync(readerFile(root, context.electronPlatformName))) {
+    if (context.electronPlatformName === 'win32') throw new Error('The compiled private preview reader is missing');
+    console.warn(`  warning: no preview reader for ${context.electronPlatformName}; protected previews will be unavailable`);
+  }
   const target = path.join(root, 'build', 'generated');
   fs.mkdirSync(target, { recursive: true });
   // Inherit the project's configured server unless the build explicitly overrides it.
@@ -27,12 +30,18 @@ async function prepareResources(context) {
   if (!fs.existsSync(path.join(root, 'plugin', 'mxbm_presence.dlo'))) throw new Error('The bundled presence plugin is missing');
 }
 
-async function verifyPackage({ appOutDir, packager }) {
-  const nativeReader = path.join(appOutDir, 'resources', 'app.asar.unpacked', 'src', 'lib', 'native', 'coremx_reader.node');
-  if (!fs.existsSync(nativeReader)) throw new Error('Release is missing the compiled preview reader');
+// Where the preview reader for a platform lives under a project (or app.asar.unpacked) root.
+function readerFile(root, platform = 'win32', arch = 'x64') {
+  return platform === 'win32' ? path.join(root, 'src', 'lib', 'native', 'coremx_reader.node') : path.join(root, 'src', 'lib', 'native', `${platform}-${arch}`, 'coremx_reader.node');
+}
+
+async function verifyPackage({ appOutDir, packager, electronPlatformName }) {
+  const windows = electronPlatformName === 'win32';
+  const nativeReader = readerFile(path.join(appOutDir, 'resources', 'app.asar.unpacked'), electronPlatformName);
+  if (windows && !fs.existsSync(nativeReader)) throw new Error('Release is missing the compiled preview reader');
   if (!fs.existsSync(path.join(appOutDir, 'resources', 'plugin', 'mxbm_presence.dlo'))) throw new Error('Release is missing the CoreMX game plugin');
   if (fs.existsSync(path.join(appOutDir, 'resources', 'plugin', 'frostmod'))) throw new Error('Release must not bundle FrostMod');
-  for (const name of ['7z.exe', '7z.dll', 'License.txt']) if (!fs.existsSync(path.join(appOutDir, 'resources', '7zip', name))) throw new Error(`Release is missing the bundled 7-Zip (${name})`);
+  if (windows) for (const name of ['7z.exe', '7z.dll', 'License.txt']) if (!fs.existsSync(path.join(appOutDir, 'resources', '7zip', name))) throw new Error(`Release is missing the bundled 7-Zip (${name})`);
   const archive = path.join(appOutDir, 'resources', 'app.asar');
   const files = asar.listPackage(archive).map((name) => name.replace(/\\/g, '/').replace(/^\//, ''));
   const forbidden = files.filter((name) => /^(?:\.git|\.tmp|backup|test|scripts|server|dist|docs|build|CODEX_NOTES\.md|MODDING_PLAN\.md|online\.config\.json)(?:\/|$)/i.test(name)
@@ -49,4 +58,4 @@ async function verifyPackage({ appOutDir, packager }) {
   console.log(`  verified bundled online service: ${bundled.serviceUrl || '(none)'}`);
 }
 
-module.exports = { releaseServiceUrl, prepareResources, verifyPackage };
+module.exports = { readerFile, releaseServiceUrl, prepareResources, verifyPackage };

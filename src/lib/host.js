@@ -69,7 +69,7 @@ function stop() {
 
 async function status(installDir) {
   let log = '';
-  for (const dir of [installDir, path.join(process.env.USERPROFILE || '', 'Documents', 'PiBoSo', 'MX Bikes')]) {
+  for (const dir of [installDir, require('./paths').detectGameUserDir()]) {
     try { const t = await fsp.readFile(path.join(dir, LOG), 'latin1'); log = t.split(/\r?\n/).slice(-80).join('\n'); break; } catch {}
   }
   return { running: !!proc, pid: proc ? proc.pid : null, startedAt, port: runningPort, log, configPath: installDir ? path.join(installDir, CONFIG) : null };

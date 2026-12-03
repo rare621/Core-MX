@@ -6,7 +6,8 @@ const paths = require('../src/lib/paths');
 const archive = require('../src/lib/archive');
 
 // 7-Zip ships with CoreMX, so .rar/.7z mods unpack without the player installing anything.
-test('the bundled 7-Zip is used first and unpacks mods', async (t) => {
+// Windows: CoreMX bundles 7z.exe. Linux uses the system's 7-Zip (or a bundled 7zz).
+test('the bundled 7-Zip is used first and unpacks mods', { skip: process.platform !== 'win32' && 'Windows build' }, async (t) => {
   const exe = paths.bundledSevenZip();
   assert.ok(exe && exe.endsWith(path.join('vendor', '7zip', '7z.exe')));
   assert.equal(paths.detectSevenZip(), exe, 'preferred over an installed 7-Zip');

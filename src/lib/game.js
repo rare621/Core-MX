@@ -53,8 +53,27 @@ function ensureSteamAppId(exe) {
   try { if (!fs.existsSync(f)) fs.writeFileSync(f, '655500'); } catch {}
 }
 
+// Linux: mxbikes.exe runs through Proton, so Steam starts it (with the launch options). A dedicated
+// server (keep: CoreMX watches the process) runs through Wine, if it is installed.
+function launchLinux(exe, args, keep) {
+  const platform = require('./platform');
+  if (keep) {
+    const wine = platform.onPath(['wine', 'wine64']);
+    if (!wine) throw new Error('Hosting a dedicated server on Linux needs Wine (install the "wine" package), or host from Windows.');
+    return spawn(wine, [exe, ...args], { cwd: path.dirname(exe), stdio: 'ignore' });
+  }
+  const steam = platform.onPath(['steam']);
+  const child = steam
+    ? spawn(steam, ['-applaunch', platform.MXB_APPID, ...args], { detached: true, stdio: 'ignore' })
+    : spawn('xdg-open', [args.length ? `steam://run/${platform.MXB_APPID}//${encodeURIComponent(args.join(' '))}/` : `steam://rungameid/${platform.MXB_APPID}`], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  return true;
+}
+
 function launch(exe, args = [], { keep = false } = {}) {
   if (!exe || !fs.existsSync(exe)) return false;
+  if (process.platform !== 'win32') return launchLinux(exe, args, keep);
   if (args.length) ensureSteamAppId(exe);
   const child = spawn(exe, args, { cwd: path.dirname(exe), detached: !keep, stdio: 'ignore', windowsHide: false });
   if (!keep) { child.unref(); return true; }

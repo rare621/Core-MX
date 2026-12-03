@@ -187,11 +187,7 @@ async function loadout(modsDir, prof, bike, stockPkz) {
 }
 
 function isGameRunning() {
-  return new Promise((resolve) => {
-    execFile('tasklist', ['/FI', 'IMAGENAME eq mxbikes*', '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, out) => {
-      resolve(!err && /^"mxbikes(?:64)?\.exe",/im.test(out || ''));
-    });
-  });
+  return require('./platform').isGameRunning();
 }
 
 // values: [[section, key, value], ...]. Writes in place, keeping every other line untouched.

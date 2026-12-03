@@ -4,7 +4,8 @@ const { modsFolderFromGlobalIni } = require('../src/lib/paths');
 
 // MX Bikes keeps mods elsewhere when global.ini has [mods] folder=<path> (a friend's setup:
 // profiles in Documents, mods on T:). CoreMX must use that folder, or its sync and the game disagree.
-test('the game\'s own mods folder is read from global.ini', () => {
+// On Linux these Windows paths go through the Proton prefix instead (test/platform.test.js).
+test('the game\'s own mods folder is read from global.ini', { skip: process.platform !== 'win32' && 'Windows paths' }, () => {
   assert.equal(modsFolderFromGlobalIni('\r\n[profile]\r\nlastprofile=Cardone\r\n\r\n[mods]\r\nfolder=T:\\MX Bike Mods\\mods\r\n'), 'T:\\MX Bike Mods\\mods');
   assert.equal(modsFolderFromGlobalIni('[mods]\nfolder = "D:/Games/MXB mods"\n'), 'D:/Games/MXB mods');
   assert.equal(modsFolderFromGlobalIni('[mods]\nfolder=\\\\nas\\mxb\\mods\n'), '\\\\nas\\mxb\\mods');

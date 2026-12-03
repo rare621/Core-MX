@@ -266,7 +266,7 @@ function gameModsFolder() {
   let dir = '';
   if (!process.env.MXB_USER_DIR) {
     try {
-      const folder = paths.modsFolderFromGlobalIni(fs.readFileSync(path.join(data, 'global.ini'), 'latin1'));
+      const folder = paths.modsFolderFromGlobalIni(fs.readFileSync(path.join(data, 'global.ini'), 'latin1'), data);
       if (folder && fs.statSync(folder).isDirectory()) dir = folder;
     } catch {}
   }
@@ -1692,7 +1692,7 @@ function registerIpc() {
     const exe = paths.findGameExe(store.get('settings').gameInstallDir);
     if (!exe) throw new Error("Couldn't find mxbikes.exe — set the game install folder in Settings.");
     if (await profile.isGameRunning()) {
-      await new Promise((resolve) => execFile('taskkill', ['/IM', 'mxbikes.exe'], { windowsHide: true }, () => resolve()));
+      await require('./src/lib/platform').closeGame();
       const until = Date.now() + 25000;
       while (await profile.isGameRunning()) {
         if (Date.now() > until) throw new Error('MX Bikes did not close. Close it yourself, then click Join again.');

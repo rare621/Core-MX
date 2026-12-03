@@ -18,7 +18,9 @@
     "build:assets": "powershell -NoProfile -ExecutionPolicy Bypass -File build/generate-icon.ps1",
     "build:win": "npm run build:assets && electron-builder --config electron-builder.config.cjs --win nsis --x64 --publish never && npm run build:server && node scripts/release-checksums.js",
     "build:server": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-server.ps1",
-    "pack:win": "npm run build:assets && electron-builder --config electron-builder.config.cjs --win --x64 --dir --publish never"
+    "pack:win": "npm run build:assets && electron-builder --config electron-builder.config.cjs --win --x64 --dir --publish never",
+    "build:linux": "electron-builder --config electron-builder.config.cjs --linux --x64 --publish never",
+    "pack:linux": "electron-builder --config electron-builder.config.cjs --linux dir --x64 --publish never"
   },
   "dependencies": {
     "cheerio": "1.2.0",

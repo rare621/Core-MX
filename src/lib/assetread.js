@@ -14,7 +14,10 @@ const DEFAULT_LIMIT = 512 * 1024 * 1024;
 let reader;
 function nativeReader() {
   if (reader) return reader;
-  const file = process.env.COREMX_READER_PATH || path.join(__dirname, 'native', 'coremx_reader.node');
+  // The Windows build sits in native/, other systems' builds in native/<platform>-<arch>/. Without
+  // one, protected previews show as unavailable (everything else works).
+  const file = process.env.COREMX_READER_PATH || (process.platform === 'win32' ? path.join(__dirname, 'native', 'coremx_reader.node')
+    : path.join(__dirname, 'native', `${process.platform}-${process.arch}`, 'coremx_reader.node'));
   try { reader = require(file); }
   catch (e) { throw new Error(`CoreMX preview reader is unavailable: ${e.message}`); }
   return reader;

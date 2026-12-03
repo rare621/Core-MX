@@ -23,6 +23,21 @@ The installed app checks the public [Core-MX GitHub releases](https://github.com
 
 This first release is unsigned, so Windows may show an unknown-publisher warning. Each release includes `SHA256SUMS.txt` for checking the installer download. Uninstalling the manager keeps your game mods and manager settings.
 
+### Linux
+
+CoreMX also runs on Linux (x64). MX Bikes itself runs through Steam's **Proton**; CoreMX finds it there.
+
+1. Download **CoreMX-…-x86_64.AppImage** from [Releases](https://github.com/rare621/Core-MX/releases/latest), make it executable (`chmod +x`), and open it. A `.tar.gz` is there too.
+2. Run MX Bikes once through Steam (Proton) so it creates its folders. CoreMX looks for them in each Steam library, in `steamapps/compatdata/655500/pfx/drive_c/users/steamuser/Documents/PiBoSo/MX Bikes`. Steam installed as a Flatpak or Snap is found too.
+3. Install 7-Zip from your package manager (`7zip` or `p7zip-full`) to unpack `.zip`, `.rar` and `.7z` mods. `unrar` and `bsdtar` are used if 7-Zip is missing.
+
+On Linux:
+- **Launch** and **Join** start the game through Steam (`steam -applaunch`).
+- **Host a World** needs Wine installed to run the dedicated server.
+- The firewall check is Windows-only.
+- The CoreMX game plugin is the same Windows plugin; the game loads it through Proton.
+- Protected 3D previews need the Linux build of the preview reader. Without it, those previews show as unavailable and everything else works.
+
 ## Keep your mods organized
 
 **My Mods** brings bikes, tracks, tyres, and other installed content into a visual library.
@@ -108,6 +123,8 @@ Run the checks or build a Windows setup:
 npm test
 npm run build:win
 ```
+
+Build the Linux AppImage and `.tar.gz` on Linux (for example in WSL) with `npm run build:linux`. The Linux preview reader goes in `src/lib/native/linux-x64/coremx_reader.node`. A 7-Zip Linux build (`7zz` and `License.txt`) in `vendor/7zip-linux` is bundled when present.
 
 The setup EXE and checksum are written to `dist/`. [Release instructions](docs/RELEASING.md) explain the GitHub Actions workflow and optional online-service configuration. The online service is deployed separately; see [server setup](server/README.md).
 
