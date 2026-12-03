@@ -104,6 +104,14 @@ function onlineConfig() {
 // ---- Missing track: the game plugin writes mxbm_missing.json when MX Bikes shows its
 // "Missing Track" window, and mxbm_hook.json with the detector's state.
 function trackQueries(id) {
+  const full = String(id || '').trim(), head = full.split(' - ')[0].trim();
+  // "2021 - Millville": the whole name, and the part after a leading year or round number.
+  // A year or round number alone ("2021", "Rnd 7") finds nothing useful.
+  const numberOnly = /^(?:(?:19|20)\d{2}|r(?:ou)?n?d?\s*\d+)$/i.test(head);
+  const tail = numberOnly ? full.slice(head.length).replace(/^\s*-\s*/, '') : '';
+  return [...new Set([...wordQueries(full), ...(head !== full && head.length >= 3 && !numberOnly ? wordQueries(head) : []), ...(tail ? wordQueries(tail) : [])])];
+}
+function wordQueries(id) {
   const words = String(id || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').split(/[\s_\-.]+/).filter(Boolean);
   const out = [words.join(' ')];
   // Track ids often start with the creator's handle ("eraaks212_MNSR_Raceway").
@@ -111,8 +119,22 @@ function trackQueries(id) {
   if (words.length > 3) out.push(words.slice(-2).join(' '));
   return [...new Set(out.filter((q) => q.length >= 3))];
 }
-async function searchMissingTrack(id) {
-  const queries = trackQueries(id), found = new Map();
+// The MXB Mods downloads other CoreMX riders installed this track from (service v31), best first:
+// the track id is the track's file name, which is what the game and server lists use.
+async function exactTrackSources(...ids) {
+  const keys = [...new Set(ids.map(gearKeys.trackKey).filter(Boolean))];
+  if (!online || !keys.length || !await online.serviceHas('catalog-tracks')) return [];
+  const matches = await online.catalogLookup(keys).catch(() => ({}));
+  const seen = new Set(), out = [];
+  for (const key of keys) for (const e of matches[key] || []) {
+    if (seen.has(e.postId + '|' + e.download)) continue;
+    seen.add(e.postId + '|' + e.download);
+    out.push({ postId: e.postId, link: e.link, title: e.title, download: e.download, votes: e.votes, background: !!e.background });
+  }
+  return out.sort((a, b) => (b.background - a.background) || (b.votes - a.votes)).slice(0, 3);
+}
+async function searchMissingTrack(id, ...more) {
+  const queries = [...new Set([id, ...more].filter(Boolean).flatMap(trackQueries))], found = new Map();
   await Promise.all(queries.flatMap((q) => [
     site.search({ query: q, tab: 'tracks', perPage: 12, orderby: 'relevance' }).then((r) => r.posts.map((p) => ({ ...p, source: 'mxb-mods' }))).catch(() => []),
     shops.search(ses, { shop: 'hub', query: q, page: 1 }).then((r) => r.products.map((p) => ({ ...p, source: 'hub' }))).catch(() => []),
@@ -127,13 +149,14 @@ async function searchMissingTrack(id) {
 let missingSeen = { track: '', at: 0 };
 async function onMissingTrackFile(file) {
   let info; try { info = JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return; }
-  const track = String(info.track || '').split(' - ')[0].trim().slice(0, 120);
+  // The whole name: "2021 - Millville" is a track id, not "2021" (searches try both).
+  const track = String(info.track || '').trim().slice(0, 120);
   if (!track || !info.at || Date.now() - info.at > 10 * 60 * 1000) return;
   if (missingSeen.track === track && info.at - missingSeen.at < 30000) return;
   missingSeen = { track, at: info.at };
-  const results = await searchMissingTrack(track).catch(() => []);
+  const [results, exact] = await Promise.all([searchMissingTrack(track).catch(() => []), exactTrackSources(track, track.split(' - ')[0]).catch(() => [])]);
   const address = game.validAddress(String(info.address || '')) || null;
-  send('missing:track', { track, results, at: info.at, address, server: String(info.server || '').slice(0, 64) });
+  send('missing:track', { track, results, exact, at: info.at, address, server: String(info.server || '').slice(0, 64) });
   // Get the app in front: over a borderless/windowed game it appears right away; with exclusive
   // full screen Windows keeps it behind the game, so it flashes in the taskbar until you Alt+Tab.
   if (mainWin && !mainWin.isDestroyed() && !mainWin.isFocused()) {
@@ -705,13 +728,15 @@ const gearKeys = require('./src/lib/gear-keys');
 // v28: with each one-file gear item's SHA-256 (a .pkz model or a .pnt paint, the exact bytes gear sync
 // sends) and whether the download worked in the background. Hashes are kept per file (size and time)
 // so a file is read once, not on every report.
-async function catalogReports(rec, cache, changed = {}) {
+// tracks: the service keeps tracks too (v31 'catalog-tracks'); an older one would drop them while
+// the install still counted as reported.
+async function catalogReports(rec, cache, changed = {}, tracks = false) {
   if (!rec || rec.shopKey || !Number(rec.postId) || !/^https:\/\/mxb-mods\.com\//i.test(String(rec.link || ''))) return [];
   const per = rec.downloads && Object.keys(rec.downloads).length ? Object.entries(rec.downloads) : rec.source ? [[rec.source, rec.files]] : [];
   const out = [];
   for (const [download, files] of per) {
     if (!/^https?:\/\//i.test(download) || download.length > 300 || !Array.isArray(files)) continue;
-    const keys = gearKeys.keysForFiles(files).slice(0, 250);
+    const keys = [...gearKeys.keysForFiles(files), ...(tracks ? gearKeys.trackKeys(files) : [])].slice(0, 250);
     if (!keys.length) continue;
     const shas = {};
     // v30: the fingerprints this install recorded (what the download really gave), when it has them.
@@ -775,8 +800,9 @@ async function reportCatalog() {
   catalogBusy = true;
   try {
     const cache = { ...(store.get('catalogShas') || {}) }, changed = {};
+    const tracks = await online.serviceHas('catalog-tracks');
     for (const [key, rec] of Object.entries(store.get('installs') || {})) {
-      const reports = await catalogReports(rec, cache, changed);
+      const reports = await catalogReports(rec, cache, changed, tracks);
       if (changed.hashed) { store.set('catalogShas', cache); changed.hashed = false; }
       const sig = reports.length ? crypto.createHash('sha1').update(JSON.stringify(reports)).digest('hex').slice(0, 16) : null;
       if (!sig || rec.catalogSig === sig) continue;
@@ -1477,6 +1503,22 @@ function registerIpc() {
     });
     runDownload(j);
     return j.id;
+  });
+  // A server's track you don't have (Join from a server list): the same lookup as the game's
+  // Missing Track window.
+  handle('track:find', async ({ track, trackId } = {}) => {
+    const name = String(track || '').slice(0, 120), id = String(trackId || '').slice(0, 120);
+    const [results, exact] = await Promise.all([searchMissingTrack(name || id, id).catch(() => []), exactTrackSources(id, name).catch(() => [])]);
+    return { results, exact };
+  });
+  // Install the exact download other riders installed the track from (only if its page still has it).
+  handle('track:installExact', async ({ postId, download } = {}) => {
+    const post = await site.post(Number(postId));
+    const dl = (post && post.downloads || []).find((d) => d && d.url === download && !d.shop);
+    if (!dl) throw new Error('That download is no longer on the track’s MXB Mods page. Open the page to pick one.');
+    const j = newJob({ title: post.title, postId: post.id, url: dl.url, image: post.image, link: post.link, modified: post.modified, categories: post.categories, categoryNames: post.categoryNames, dependencies: post.dependencies });
+    runDownload(j);
+    return { id: j.id, postId: post.id, title: post.title };
   });
   handle('jobs:startFiles', (files) => {
     const ids = [];

@@ -189,8 +189,11 @@ async function joinServer(address, server) {
   if (server && (server.track || server.trackId)) {
     const have = trackInstalled(server.track) || trackInstalled(server.trackId);
     if (!have) {
-      const ok = await confirmBox('Track not installed', `<b>${esc(server.name || address)}</b> runs <b>${esc(server.track || server.trackId)}</b>, which you don't have. Find and install it first?`, 'Find the track');
-      if (ok) { findTrack(server.track || server.trackId); return; }
+      // The same lookup as the game's Missing Track window: the exact download other riders installed
+      // it from, then matches by name. Installing it can start the game straight into this server.
+      const found = await api.invoke('track:find', { track: server.track || '', trackId: server.trackId || '' }).catch(() => ({ results: [], exact: [] }));
+      showMissingTrack({ track: server.track || server.trackId, results: found.results || [], exact: found.exact || [], address, server: server.name || '', beforeJoin: true });
+      return;
     }
   }
   try { await api.invoke('game:join', address, server && server.name ? server.name : ''); toast(`Joining <b>${esc(server ? server.name || address : address)}</b>…`, 'ok', 3000); }

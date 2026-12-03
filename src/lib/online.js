@@ -1000,6 +1000,15 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     if (!catalogReady()) return false;
     try { await call('POST', '/v1/catalog/report', entry); exactLookups.clear(); return true; } catch { return false; }
   }
+  // What the service supports (its /v1/health features), checked at most every 10 minutes.
+  let healthCache = { at: 0, features: [] };
+  async function serviceHas(feature) {
+    if (Date.now() - healthCache.at > 10 * 60 * 1000) {
+      try { const h = await call('GET', '/v1/health'); healthCache = { at: Date.now(), features: Array.isArray(h.features) ? h.features : [] }; }
+      catch { return false; }
+    }
+    return healthCache.features.includes(feature);
+  }
   async function catalogLookup(keys) {
     if (!catalogReady() || !keys.length) return {};
     try { return (await call('POST', '/v1/catalog/lookup', { keys })).matches || {}; } catch { return {}; }
@@ -1046,7 +1055,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     return result;
   }
 
-  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
+  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
     notifications: () => call('GET', '/v1/notifications'),
     shareMod: (to, postId, title) => call('POST', '/v1/modshare', { to, postId, title }),
     readNotification: (id) => call('POST', '/v1/notifications/read', { id }),

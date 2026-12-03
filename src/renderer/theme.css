@@ -691,3 +691,7 @@ body[data-background="slate"] .content { background: rgba(12, 13, 17, .43); }
 
 /* A model a synced paint waits for that is installing right now: progress, not a warning. */
 .fr-need.installing { background: rgba(255, 255, 255, .06); color: var(--text-2); cursor: default; }
+
+/* The exact track other CoreMX riders installed (catalog, service v31): the one to pick. */
+.mt-row.mt-exact { background: rgba(48, 209, 88, .08); box-shadow: inset 0 0 0 1px rgba(48, 209, 88, .3); }
+.mt-row.mt-exact .mt-img { display: grid; place-items: center; color: #30d158; }

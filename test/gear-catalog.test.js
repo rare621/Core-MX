@@ -24,6 +24,8 @@ test('gear keys come from the files an install really wrote', () => {
   assert.equal(keys.keyForItem('suitPaint', 'Kit', {}), 'suits/default_mx/kit');
   assert.equal(keys.keyForItem('bikePaint', 'Livery', {}, 'KX250'), 'bikepaints/kx250/livery');
   assert.equal(keys.keyForItem('helmetPaint', 'Team', {}), null, 'a paint needs its model');
+  assert.deepEqual(keys.trackKeys(['tracks/motocross/2021 - Millville.pkz', 'tracks/supercross/Foo Bar/track.trk', 'tracks/motocross/readme.txt', 'tracks/x.pkz', 'bikes/KX250.pkz']), ['tracks/2021 - millville', 'tracks/foo bar']);
+  assert.equal(keys.trackKey('2021 - Millville'), 'tracks/2021 - millville');
   assert.deepEqual(keys.keysForFile('rider/helmets/../x.pkz'), []);
 });
 
@@ -42,7 +44,8 @@ test('the service keeps one shared catalog: reports, lookups and installs that t
   };
   const reg = async (id, name) => (await call(null, '/v1/register', { steamId: id, name })).data;
   const a = await reg('76561198000000001', 'A'), b = await reg('76561198000000002', 'B'), c = await reg('76561198000000003', 'C');
-  assert.equal((await call(null, '/v1/health')).data.version, 30);
+  assert.equal((await call(null, '/v1/health')).data.version, 31);
+  assert.ok((await call(null, '/v1/health')).data.features.includes('catalog-tracks'));
   const page = { postId: 91257, link: 'https://mxb-mods.com/bell-moto-10s-different-googles/', title: 'Bell Moto 10´S different Googles', download: 'https://www.mediafire.com/file/k/Bell+moto+10.rar/file' };
   assert.equal((await call(a.token, '/v1/catalog/report', { ...page, keys: ['helmets/bellmoto10-fcr', 'helmets/bellmoto10-eks', 'Helmets/UPPER', 'weird/x', 'helmets/../x'] })).data.keys, 2, 'bad keys are dropped');
   assert.equal((await call(a.token, '/v1/catalog/report', { ...page, link: 'https://evil.test/x', keys: ['helmets/x'] })).status, 400, 'only MXB Mods pages');
@@ -59,6 +62,12 @@ test('the service keeps one shared catalog: reports, lookups and installs that t
   assert.equal((await call(c.token, '/v1/catalog/lookup', { keys: ['helmets/bellmoto10-fcr'] })).data.matches['helmets/bellmoto10-fcr'].length, 2);
   await call(c.token, '/v1/catalog/bad', { key: 'helmets/bellmoto10-fcr', postId: 5 });
   assert.deepEqual((await call(c.token, '/v1/catalog/lookup', { keys: ['helmets/bellmoto10-fcr'] })).data.matches['helmets/bellmoto10-fcr'].map((e) => e.postId), [91257]);
+  // v31: tracks, keyed by the track's file name (what the game and server lists call it).
+  const trackPage = { postId: 4242, link: 'https://mxb-mods.com/millville/', title: '2021 Millville', download: 'https://mxb-mods.com/dl/millville.zip' };
+  await call(a.token, '/v1/catalog/report', { ...trackPage, keys: keys.trackKeys(['tracks/motocross/2021 - Millville.pkz']), background: true });
+  found = (await call(c.token, '/v1/catalog/lookup', { keys: [keys.trackKey('2021 - Millville')] })).data.matches;
+  assert.equal(found['tracks/2021 - millville'][0].postId, 4242);
+  assert.equal(found['tracks/2021 - millville'][0].background, true);
   // Shared items carry the page they were installed from to friends; anything not an MXB Mods page is dropped.
   await call(a.token, '/v1/friends', { ids: [b.id] }); await call(b.token, '/v1/friends', { ids: [a.id] });
   const item = { slot: 'suitPaint', label: 'Kit', value: 'Kit', rider: 'default_mx', path: 'rider/riders/default_mx/paints/Kit.pnt', sha256: 'b'.repeat(64), size: 10, needs: [] };

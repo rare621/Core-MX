@@ -4088,30 +4088,45 @@ api.on('jobs:update', (j) => {
   timer = setInterval(() => { left--; const el = $('[data-rj-left]', m); if (el) el.textContent = left; if (left <= 0) go(); }, 1000);
 });
 
-api.on('missing:track', ({ track, results, address, server }) => {
+api.on('missing:track', (info) => { chime(); showMissingTrack(info); });
+// beforeJoin: from a Join button (the game isn't on that server yet); else the game's Missing Track window.
+// exact: downloads other CoreMX riders installed this very track (file name) from: one click installs.
+function showMissingTrack({ track, results = [], exact = [], address, server, beforeJoin = false }) {
   if (missingModal) missingModal.close();
-  chime();
   S.pendingRejoin = address ? { address, server, track, at: Date.now(), postId: null } : null;
   const pretty = String(track).replace(/_/g, ' ');
   const row = (r, i) => `<div class="mt-row" data-mt="${i}"><div class="mt-img">${r.image ? `<img src="${esc(r.image)}" alt="">` : icon('track')}</div>
     <div class="mt-txt"><b>${esc(r.title)}</b><small>${SOURCE_LABEL[r.source] || esc(r.source)}${r.price ? ` · ${esc(r.price)}` : ''}</small></div>
     ${r.source === 'mxb-mods' ? `<button class="btn btn-primary btn-sm" data-mt-open="${i}">${icon('download')}View & install</button>` : dependencyButton({ url: r.link }, 'View in shop')}</div>`;
+  const exactRow = (r, i) => `<div class="mt-row mt-exact"><div class="mt-img">${icon('check')}</div>
+    <div class="mt-txt"><b>${esc(r.title || 'MXB Mods download')}</b><small>The exact track · installed through CoreMX by ${r.votes > 1 ? `${r.votes} riders` : 'another rider'}</small></div>
+    <button class="btn btn-primary btn-sm" data-mt-exact="${i}">${icon('download')}Install</button></div>`;
   missingModal = modal({
     title: 'Missing track', size: 'sm',
-    body: `<p style="margin-top:0">MX Bikes couldn't join${server ? ` <b>${esc(server)}</b>` : ''} because you don't have <b>${esc(pretty)}</b>.</p>
-      ${address ? `<label class="mt-rejoin"><input type="checkbox" data-mt-rejoin checked><span>When the track is installed, restart MX Bikes and join ${server ? `<b>${esc(server)}</b>` : 'the server'}</span></label>` : ''}
-      ${results.length ? `<div class="section-title" style="margin-top:4px">Best matches</div><div class="mt-list">${results.map(row).join('')}</div><p class="muted" style="font-size:12px">Matches are found by name; check it's the right track before installing.</p>` : `<div class="notice info">${icon('info')}<div>No match on MXB Mods, MXB Hub or MX Bikes Shop. The server's own page or Discord usually links it.</div></div>`}`,
+    body: `<p style="margin-top:0">${beforeJoin ? `${server ? `<b>${esc(server)}</b>` : 'This server'} runs <b>${esc(pretty)}</b>, which you don't have.` : `MX Bikes couldn't join${server ? ` <b>${esc(server)}</b>` : ''} because you don't have <b>${esc(pretty)}</b>.`}</p>`
+      + (exact.length ? `<div class="mt-list" style="margin-bottom:12px">${exact.map(exactRow).join('')}</div>` : '') + `
+      ${address ? `<label class="mt-rejoin"><input type="checkbox" data-mt-rejoin checked><span>When the track is installed, ${beforeJoin ? 'start' : 'restart'} MX Bikes and join ${server ? `<b>${esc(server)}</b>` : 'the server'}</span></label>` : ''}
+      ${results.length ? `<div class="section-title" style="margin-top:4px">${exact.length ? 'Other matches by name' : 'Best matches'}</div><div class="mt-list">${results.map(row).join('')}</div><p class="muted" style="font-size:12px">Matches are found by name; check it's the right track before installing.</p>` : `<div class="notice info">${icon('info')}<div>No match on MXB Mods, MXB Hub or MX Bikes Shop. The server's own page or Discord usually links it.</div></div>`}`,
     foot: `<button class="btn" data-mt-search>${icon('search')}Search Get Mods</button><span class="grow"></span><button class="btn" data-close>Close</button>`,
     onClose: () => { missingModal = null; },
   });
   missingModal.addEventListener('click', (e) => {
+    const ex = e.target.closest('[data-mt-exact]');
+    if (ex) {
+      const r = exact[Number(ex.dataset.mtExact)];
+      ex.disabled = true;
+      api.invoke('track:installExact', { postId: r.postId, download: r.download })
+        .then((j) => { if (S.pendingRejoin) S.pendingRejoin.postId = j.postId; missingModal?.close(); toast(`Installing <b>${esc(j.title)}</b>…`, 'info', 4000); })
+        .catch((err) => { ex.disabled = false; toast(esc(cleanErr(err)), 'err', 7000); });
+      return;
+    }
     const open = e.target.closest('[data-mt-open]');
     const rejoin = e.target.closest('[data-mt-rejoin]');
     if (rejoin) { if (rejoin.checked && address) S.pendingRejoin = { address, server, track, at: Date.now(), postId: null }; else S.pendingRejoin = null; return; }
     if (open) { const r = results[Number(open.dataset.mtOpen)]; if (S.pendingRejoin) S.pendingRejoin.postId = r.id; missingModal.close(); openPost(r); return; }
     if (e.target.closest('[data-mt-search]')) { missingModal.close(); if (typeof findTrack === 'function') findTrack(pretty); }
   });
-});
+}
 // The plugin's missing-track detection paused (game updated) or switched off (it crashed the game).
 api.on('plugin:hook', (info) => {
   const crashed = info.state === 'disabled';

@@ -36,6 +36,21 @@ function keysForFile(rel) {
 }
 const keysForFiles = (files) => [...new Set((files || []).flatMap(keysForFile))];
 
+// Tracks (service v31): tracks/<id>, the id being the track's .pkz or folder name in
+// mods/tracks/<type>/, which is the name the game uses for it (a server's track id).
+function trackKeys(files) {
+  const out = new Set();
+  for (const rel of files || []) {
+    const s = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '').split('/').filter(Boolean);
+    if (s[0] !== 'tracks' || !s[1] || !s[2]) continue;
+    if (s.length === 3 && !/\.pkz$/i.test(s[2])) continue;
+    const k = key('tracks', s[2]);
+    if (k) out.add(k);
+  }
+  return [...out];
+}
+const trackKey = (id) => key('tracks', String(id || '').trim());
+
 // The key for an item someone wears: slot and name from their loadout, cur = their equipped values.
 function keyForItem(slot, name, cur = {}, bike = '') {
   const rider = cur.rider || 'default_mx';
@@ -56,4 +71,4 @@ function keyForItem(slot, name, cur = {}, bike = '') {
   }
 }
 
-module.exports = { keysForFile, keysForFiles, keyForItem };
+module.exports = { keysForFile, keysForFiles, keyForItem, trackKeys, trackKey };

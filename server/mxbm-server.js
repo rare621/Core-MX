@@ -36,7 +36,7 @@ function warnStore(size) {
   storeWarnedAt = Date.now();
   console.warn(`Synced file storage is ${Math.round(100 * size / MAX_STORE)}% full (${(size / 1073741824).toFixed(1)} of ${(MAX_STORE / 1073741824).toFixed(0)} GB). Raise --maxstore in start-server.cmd before it fills up.`);
 }
-const VERSION = 30;
+const VERSION = 31;
 const ADMIN_STEAM_ID = '76561198098586128';
 // Sign in with Steam (OpenID 2.0): Steam itself confirms which account signs in, so nobody can claim
 // someone else's Steam ID. --steamopenid points elsewhere only for tests. --openregister yes keeps the
@@ -115,7 +115,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, (
 
 // ---------- gear catalog ----------
 // key: "<kind>/<name>" or "<kind>/<model>/<name>" (lowercase), as made by src/lib/gear-keys.js.
-const CATALOG_KINDS = new Set(['helmets', 'boots', 'protections', 'riders', 'tyres', 'bikes', 'helmetpaints', 'goggles', 'bootpaints', 'protectionpaints', 'suits', 'gloves', 'bikepaints']);
+// v31: tracks/<track id> (the track's file or folder name, as the game names it), so a rider missing
+// a server's track gets the MXB Mods download other CoreMX riders installed it from.
+const CATALOG_KINDS = new Set(['tracks', 'helmets', 'boots', 'protections', 'riders', 'tyres', 'bikes', 'helmetpaints', 'goggles', 'bootpaints', 'protectionpaints', 'suits', 'gloves', 'bikepaints']);
 const CATALOG_MAX_KEYS = 300000, CATALOG_PER_KEY = 6, CATALOG_VOTERS = 50, CATALOG_KEYS_PER_REPORT = 300, CATALOG_SHAS = 5;
 function catalogKey(v) {
   const k = String(v == null ? '' : v);
@@ -402,7 +404,7 @@ function presenceView(id, viewer = []) {
 
 // ---------- routes ----------
 const routes = {
-  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
+  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
 
   // Old apps (before Sign in with Steam) claimed a Steam ID without proof. Closed unless
   // --openregister yes; accounts made this way are not verified.
