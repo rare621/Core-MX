@@ -36,7 +36,7 @@ function warnStore(size) {
   storeWarnedAt = Date.now();
   console.warn(`Synced file storage is ${Math.round(100 * size / MAX_STORE)}% full (${(size / 1073741824).toFixed(1)} of ${(MAX_STORE / 1073741824).toFixed(0)} GB). Raise --maxstore in start-server.cmd before it fills up.`);
 }
-const VERSION = 31;
+const VERSION = 32;
 const ADMIN_STEAM_ID = '76561198098586128';
 // Sign in with Steam (OpenID 2.0): Steam itself confirms which account signs in, so nobody can claim
 // someone else's Steam ID. --steamopenid points elsewhere only for tests. --openregister yes keeps the
@@ -49,7 +49,7 @@ const MAX_DEVICES = 5;
 // account can only verify, read announcements and leave; everything else answers 403 "verify".
 // --requireverified no turns this off.
 const REQUIRE_VERIFIED = !/^(0|no|false|off)$/i.test(String(arg('requireverified', 'yes')));
-const UNVERIFIED_OK = new Set(['GET /v1/health', 'GET /v1/me', 'POST /v1/auth/steam/start', 'POST /v1/auth/steam/poll', 'POST /v1/unregister',
+const UNVERIFIED_OK = new Set(['GET /v1/health', 'GET /v1/me', 'POST /v1/auth/steam/start', 'POST /v1/auth/steam/poll', 'POST /v1/unregister', 'POST /v1/signout',
   'GET /v1/notifications', 'POST /v1/notifications/read', 'POST /v1/notifications/seen', 'POST /v1/notifications/delete', 'GET /v1/admin/role']);
 const VERIFY_ERROR = { error: 'Verify your account with Steam to use CoreMX online.', code: 'verify' };
 const needsVerify = (me, key) => REQUIRE_VERIFIED && me && !me.user.verified && !UNVERIFIED_OK.has(key);
@@ -345,9 +345,70 @@ function auth(req) {
     lastHeard.set(id, Date.now());
     // Any signed-in request means the user has CoreMX open (synced files stay while seen within INACTIVE_MS).
     if (Date.now() - (u.lastSeen || 0) > 60000) { u.lastSeen = Date.now(); save(); }
-    return { id, user: u };
+    // v32: apps from 1.0.61 name their PC on every request. Older apps don't, and always count as the active PC.
+    const pc = str(req.headers['x-coremx-pc'], 40);
+    let device = null;
+    if (pc) {
+      const devices = u.devices && typeof u.devices === 'object' && !Array.isArray(u.devices) ? u.devices : (u.devices = {});
+      device = devices[h] || (devices[h] = { name: pc, signedInAt: Date.now() });
+      if (device.name !== pc) { device.name = pc; save(); }
+      device.seen = Date.now();
+    }
+    return { id, user: u, tokenHash: h, device };
   }
   return null;
+}
+
+// ---------- PCs (v32) ----------
+// One Steam account can be signed in on a few PCs. Only the active one publishes presence and the gear
+// loadout. Launching MX Bikes makes a PC active (the latest launch wins); a PC that has been idle for
+// 10 minutes, or has CoreMX closed, hands over to the other quietly; "Use this PC" takes over at once.
+const IDLE_HANDOVER = Number(arg('idlehandover', 10 * 60 * 1000)); // --idlehandover (ms) only for tests
+const userTokens = (u) => [u.tokenHash, ...(Array.isArray(u.tokens) ? u.tokens : [])].filter((h) => typeof h === 'string' && h);
+function tidyDevices(u) {
+  const live = new Set(userTokens(u));
+  if (u.devices) for (const h of Object.keys(u.devices)) if (!live.has(h)) delete u.devices[h];
+  if (u.activeDevice && !live.has(u.activeDevice)) { u.activeDevice = null; u.activeAt = 0; }
+}
+const deviceOf = (u, h) => (u.devices && u.devices[h]) || null;
+// The active PC is idle when its CoreMX is closed, or nobody used it (and its game isn't open) for 10 minutes.
+function deviceIdle(d, now = Date.now()) {
+  if (!d || now - (d.seen || 0) > ONLINE_TTL) return true;
+  if (d.inGame) return false;
+  return now - Math.max(d.usedAt || 0, d.activeSince || 0) > IDLE_HANDOVER;
+}
+function makeActive(me, reason) {
+  const u = me.user;
+  if (u.activeDevice !== me.tokenHash) { u.activeDevice = me.tokenHash; u.activeAt = Date.now(); u.activeReason = reason; if (me.device) me.device.activeSince = Date.now(); save(); }
+}
+// May this request publish? Old apps (no PC name) always may. A new app may when it is the active PC,
+// or when there is none or the active one is idle (it then becomes active).
+function mayPublish(me) {
+  if (!me.device) return true;
+  const u = me.user;
+  tidyDevices(u);
+  if (u.activeDevice === me.tokenHash) return true;
+  if (!u.activeDevice || deviceIdle(deviceOf(u, u.activeDevice))) { makeActive(me, 'auto'); return true; }
+  return false;
+}
+function deviceState(me) {
+  const u = me.user;
+  tidyDevices(u);
+  const active = u.activeDevice ? deviceOf(u, u.activeDevice) : null;
+  const isActive = !me.device || u.activeDevice === me.tokenHash || !u.activeDevice;
+  return {
+    active: isActive,
+    activeName: isActive ? (me.device ? me.device.name : null) : (active ? active.name : null),
+    // Ask "Use this PC?" only when the other PC is really in use; otherwise this PC takes over by itself.
+    otherInUse: !isActive && !!active && !deviceIdle(active),
+  };
+}
+const shortId = (h) => String(h || '').slice(0, 12);
+const cleanBio = (v) => String(v == null ? '' : v).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 200);
+function dropToken(u, h) {
+  if (u.tokenHash === h) { const rest = Array.isArray(u.tokens) ? u.tokens : []; u.tokenHash = rest[0] || null; u.tokens = rest.slice(1); }
+  else u.tokens = (Array.isArray(u.tokens) ? u.tokens : []).filter((t) => t !== h);
+  tidyDevices(u);
 }
 // Admins: the owner (ADMIN_STEAM_ID) and the friend codes (Steam IDs) the owner adds (db.admins).
 // Everyone unlocks Admin with this server's admin key; only the owner manages the list.
@@ -404,7 +465,7 @@ function presenceView(id, viewer = []) {
 
 // ---------- routes ----------
 const routes = {
-  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
+  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks', 'devices', 'bios'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
 
   // Old apps (before Sign in with Steam) claimed a Steam ID without proof. Closed unless
   // --openregister yes; accounts made this way are not verified.
@@ -435,6 +496,14 @@ const routes = {
   'POST /v1/presence': async (req, body, me) => {
     if (!me) return [401, { error: 'not signed in' }];
     const s = body.state || {};
+    // v32: launching MX Bikes makes this PC the active one (the latest launch wins). A paused PC's
+    // reports are not published; it learns which PC is active instead.
+    if (me.device) {
+      if (s.inGame && !me.device.inGame) makeActive(me, 'game');
+      me.device.inGame = !!s.inGame;
+      if (s.inGame) me.device.usedAt = Date.now();
+      if (!mayPublish(me)) return [200, { ok: true, paused: true, activeUsers: onlineCount(), device: deviceState(me) }];
+    }
     const state = {
       inGame: !!s.inGame, inEvent: !!s.inEvent, server: str(s.server, 64) || null, serverAddress: isAddress(s.serverAddress) ? s.serverAddress : null,
       serverAddressSource: s.serverAddressSource === 'game' ? 'game' : null,
@@ -577,7 +646,7 @@ const routes = {
       cleanServers();
     }
     save();
-    return [200, { ok: true, activeUsers: onlineCount(), upload: toUpload(me.user, me.id) }];
+    return [200, { ok: true, activeUsers: onlineCount(), upload: toUpload(me.user, me.id), ...(me.device ? { device: deviceState(me) } : {}) }];
   },
 
   'GET /v1/servers': async (req, body, me) => {
@@ -618,9 +687,9 @@ const routes = {
       const u = db.users[id];
       if (!u) return { id, status: 'not-on-service' };
       if (!(u.friends || []).includes(me.id)) return { id, name: u.name, status: 'not-added-back' };
-      const p = presence.get(id);
-      if (p && !p.share) return { id, name: u.name, status: 'hidden' };
-      return { ...presenceView(id, viewerIps(req, me)), status: 'ok' };
+      const p = presence.get(id), bio = u.bio ? { bio: u.bio } : {};
+      if (p && !p.share) return { id, name: u.name, status: 'hidden', ...bio };
+      return { ...presenceView(id, viewerIps(req, me)), status: 'ok', ...bio };
     });
     return [200, { friends: out }];
   },
@@ -791,6 +860,8 @@ const routes = {
   // Your current outfit: which paint files you use and where they go in a mods folder.
   'POST /v1/loadout': async (req, body, me) => {
     if (!me) return [401, { error: 'not signed in' }];
+    // v32: only the active PC publishes the gear loadout.
+    if (!mayPublish(me)) return [200, { ok: true, missing: [], paused: true, device: deviceState(me) }];
     const items = (Array.isArray(body.items) ? body.items : []).slice(0, 20).map((it) => ({
       slot: str(it && it.slot, 30), label: str(it && it.label, 100), path: str(it && it.path, 260), sha256: String(it && it.sha256 || ''),
       value: str(it && it.value, 100), rider: str(it && it.rider, 100), modelKind: ['rider', 'helmet', 'boots', 'protection', 'tyres'].includes(it && it.modelKind) ? it.modelKind : undefined,
@@ -955,10 +1026,62 @@ const routes = {
     if (!me) return [401, { error: 'not signed in' }];
     return [200, { id: me.id, name: me.user.name || '', verified: !!me.user.verified }];
   },
+  // v32: this account's bio, its PCs and which one is active.
+  'GET /v1/account': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    tidyDevices(me.user);
+    const now = Date.now(), u = me.user;
+    const devices = userTokens(u).map((h) => {
+      const d = deviceOf(u, h);
+      return { id: shortId(h), name: d ? d.name : '', current: h === me.tokenHash, active: h === u.activeDevice || (!d && !u.activeDevice), online: !!d && now - (d.seen || 0) < ONLINE_TTL, inGame: !!d?.inGame, seen: d?.seen || null, signedInAt: d?.signedInAt || null, older: !d };
+    });
+    return [200, { id: me.id, name: u.name || '', bio: u.bio || '', devices, device: deviceState(me) }];
+  },
+  // Use this PC for presence and the gear loadout. reason: 'claim' (the rider chose it), 'game' (MX
+  // Bikes started) or 'use' (the rider is using CoreMX here: takes over only from an idle PC).
+  'POST /v1/device/active': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    if (!me.device) return [400, { error: 'Update CoreMX to switch PCs.' }];
+    const reason = ['claim', 'game', 'use'].includes(body.reason) ? body.reason : 'use';
+    me.device.usedAt = Date.now();
+    if (reason === 'use') mayPublish(me); else makeActive(me, reason);
+    return [200, { ok: true, device: deviceState(me) }];
+  },
+  // Sign out one of your other PCs (by the id from /v1/account).
+  'POST /v1/devices/signout': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    const h = userTokens(me.user).find((t) => shortId(t) === String(body.id || ''));
+    if (!h) return [404, { error: 'That PC is already signed out.' }];
+    if (h === me.tokenHash) return [400, { error: 'Use Sign out to sign out this PC.' }];
+    dropToken(me.user, h); save();
+    return [200, { ok: true }];
+  },
+  // Sign out this PC only. The account, friends and other PCs stay, unless this was the last PC and
+  // the rider also asked to delete the account (deleteAccount: true).
+  'POST /v1/signout': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    dropToken(me.user, me.tokenHash);
+    const last = userTokens(me.user).length === 0;
+    if (last && body.deleteAccount === true) { delete db.users[me.id]; presence.delete(me.id); }
+    else if (last) presence.delete(me.id);
+    save();
+    return [200, { ok: true, deleted: last && body.deleteAccount === true }];
+  },
+  // Your bio: plain text, up to 200 characters, only mutual friends see it.
+  'POST /v1/bio': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    me.user.bio = cleanBio(body.bio);
+    save();
+    return [200, { ok: true, bio: me.user.bio }];
+  },
   // Forget this install (its token stops working, your Steam ID can be registered again).
   'POST /v1/unregister': async (req, body, me) => {
     if (!me) return [401, { error: 'not signed in' }];
-    delete db.users[me.id]; presence.delete(me.id); save();
+    // Apps up to 1.0.60 call this for Go offline. With another PC still signed in, only this PC is
+    // signed out (v32), so the other PC and the friends list stay.
+    dropToken(me.user, me.tokenHash);
+    if (!userTokens(me.user).length) { delete db.users[me.id]; presence.delete(me.id); }
+    save();
     return [200, { ok: true }];
   },
 };
@@ -992,8 +1115,14 @@ function signInSteam(id, name) {
   const token = crypto.randomBytes(24).toString('hex'), h = hash(token);
   const u = db.users[id];
   if (!u) db.users[id] = { tokenHash: h, tokens: [], name: str(name, 40), friends: [], createdAt: Date.now(), lastSeen: Date.now(), verified: Date.now() };
-  else if (!u.verified) { u.tokenHash = h; u.tokens = []; u.verified = Date.now(); if (name) u.name = str(name, 40); presence.delete(id); }
-  else { u.tokens = [...(Array.isArray(u.tokens) ? u.tokens : []), h].slice(-(MAX_DEVICES - 1)); if (name) u.name = str(name, 40); }
+  else if (!u.verified) { u.tokenHash = h; u.tokens = []; u.devices = {}; u.activeDevice = null; u.verified = Date.now(); if (name) u.name = str(name, 40); presence.delete(id); }
+  else {
+    // The newest MAX_DEVICES sign-ins stay; a PC whose sign-in was dropped must sign in again.
+    if (!u.tokenHash) u.tokenHash = h;
+    else u.tokens = [...(Array.isArray(u.tokens) ? u.tokens : []), h].slice(-(MAX_DEVICES - 1));
+    if (name) u.name = str(name, 40);
+    tidyDevices(u);
+  }
   markActive(id); save();
   return { id, token, name: db.users[id].name };
 }

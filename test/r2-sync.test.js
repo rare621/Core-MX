@@ -78,7 +78,7 @@ test('v30: the service deletes every stored gear file and refuses file uploads a
   assert.match(out, /deleted 3 stored files/);
 
   const health = (await c('GET', '/v1/health')).data;
-  assert.equal(health.version, 31);
+  assert.equal(health.version, 32);
   assert.ok(health.features.includes('links-only') && !health.features.includes('r2-files') && !health.features.includes('on-demand'));
 
   // A loadout never asks for files, and no file route works.
