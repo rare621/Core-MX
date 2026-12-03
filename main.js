@@ -2119,6 +2119,41 @@ function registerIpc() {
     watchPendingApply();
     online?.syncPaints().catch(() => {});
   };
+  // ---- Saved setups (ride profiles): on this PC only, never synced (src/lib/ride-setups.js) ----
+  const rideSetups = require('./src/lib/ride-setups');
+  handle('setups:list', () => rideSetups.list(store.get('rideSetups')));
+  handle('setups:save', (input) => { const next = rideSetups.save(store.get('rideSetups'), input || {}); store.set('rideSetups', next); return next; });
+  handle('setups:rename', (id, name) => { const next = rideSetups.rename(store.get('rideSetups'), String(id || ''), name); store.set('rideSetups', next); return next; });
+  handle('setups:delete', (id) => { const next = rideSetups.remove(store.get('rideSetups'), String(id || '')); store.set('rideSetups', next); return next; });
+  // Apply a setup to the MX Bikes profile that's active now. whenRunning: 'ask' (default: answer
+  // { running: true } so CoreMX can ask), 'close' (close MX Bikes, apply once it has closed) or 'queue'
+  // (apply when it closes). Missing items are left out and listed.
+  handle('setups:apply', async (id, whenRunning = 'ask') => {
+    const setup = rideSetups.list(store.get('rideSetups')).find((x) => x.id === id);
+    if (!setup) throw new Error('That setup was deleted');
+    const running = await profile.isGameRunning();
+    if (running && whenRunning !== 'close' && whenRunning !== 'queue') return { running: true };
+    const name = (await profile.listProfiles(profUserDir())).last;
+    if (!name) throw new Error('No MX Bikes profile found. Start MX Bikes once first.');
+    const prof = await profile.readProfile(profUserDir(), name);
+    const bikeThere = !!(await profile.findBikeDir(modsDir(), setup.bike)) || (lastScan?.items || []).some((it) => it.group === 'bikes' && !it.disabled && it.name === setup.bike);
+    const plan = await rideSetups.resolve(setup, {
+      bikeInstalled: (bike) => bike === setup.bike ? bikeThere : true,
+      currentBike: profile.currentBike(prof),
+      loadoutFor: (bike, changes) => profile.loadout(modsDir(), draftProfile(prof, bike, changes), bike, stockRiderPkz()),
+    });
+    if (!plan.bike) return { applied: false, missing: plan.missing, profile: name };
+    if (running) {
+      if (whenRunning === 'close') await require('./src/lib/platform').closeGame().catch(() => {});
+      const models = await pendingModels(name, plan.bike).catch(() => null);
+      store.update('pendingApply', (all) => ({ ...(all || {}), [`${name}|${plan.bike}`]: { name, bike: plan.bike, changes: plan.changes, models, at: Date.now() } }));
+      watchPendingApply();
+      return { queued: true, missing: plan.missing, bike: plan.bike, profile: name };
+    }
+    await applyRider(name, plan.bike, plan.changes);
+    send('rider:changed', { active: name });
+    return { applied: true, missing: plan.missing, bike: plan.bike, profile: name };
+  });
   handle('rider:pendingApply', () => Object.values(store.get('pendingApply') || {}));
   handle('rider:cancelPendingApply', (name, bike) => { store.update('pendingApply', (all) => { const n = { ...(all || {}) }; delete n[`${name}|${bike}`]; return n; }); return true; });
   async function applyRider(name, bike, changes = {}) {

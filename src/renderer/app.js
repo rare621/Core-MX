@@ -142,7 +142,6 @@ function renderRail() {
   $('#railAccount').innerHTML = `<button class="top-web-link" data-open="https://coremx.app/#/" title="Open coremx.app">${icon('globe')}<span>coremx.app</span></button>`
     + `<button class="top-icon ${S.view === 'downloads' ? 'active' : ''}" data-view="downloads" title="Downloads & updates">${icon('download')}${dl ? `<span class="rail-badge">${dl}</span>` : ''}</button>`
     + `<button class="top-icon ${S.view === 'settings' ? 'active' : ''}" data-view="settings" title="Settings">${icon('settings')}</button>`
-    + `<button class="top-icon" data-help title="Help for this page">${icon('info')}</button>`
     + `<button class="top-icon" data-notifications title="Mod notifications">${icon('bell')}${S.notifications.unread ? `<span class="rail-badge">${S.notifications.unread}</span>` : ''}</button>`
     + (S.live?.status?.service?.offline ? `<button class="top-chip offline" data-go-online title="Online features are paused on this PC. Click to go back online.">${icon('wifi-off')}<span>Offline</span></button>` : '')
     + `<button class="top-avatar" data-view="friends" title="${esc((steam?.name || 'Steam account') + ' — friends, sync & status')}">${steam?.avatarData ? `<img src="${esc(steam.avatarData)}" alt="">` : icon('steam')}</button>`;
@@ -203,7 +202,6 @@ function go(view) {
   renderRail();
   render();
   if (view === 'home' && previousView !== 'home') refreshHome();
-  if (typeof maybeShowTip === 'function' && previousView !== view) maybeShowTip(view);
 }
 
 function render() {
@@ -2402,6 +2400,7 @@ function drawRider(c) {
       </div><div class="stage-note muted" id="stageNote"></div></div>
       <div class="rider-wrap">
       <div class="outfit-bike-context"><span class="muted">Outfit for <b>${esc(bikeTitle(R.bike))}</b></span><button class="btn btn-sm" data-act="rider-pick-bike">${icon('bike')}Change bike</button></div>
+      <div class="section-title">Saved setups</div><div class="setups-card" id="setupsCard">${setupsHtml()}</div>
       <div class="section-title">Game identity</div><div class="rider-identity-card"><label class="rider-identity-row"><span><b>Nickname</b><small>The name shown to other riders in MX Bikes.</small></span><input class="input" id="riderNameInput" maxlength="40" value="${esc(lo.identity.nickname)}" autocomplete="off" spellcheck="false"></label><label class="rider-identity-row"><span><b>Race number</b><small>Shown on your plates and kit in MX Bikes (0–999).</small></span><input class="input rider-number-input" id="riderNumberInput" inputmode="numeric" maxlength="3" value="${esc(lo.identity.riderNumber || '')}" placeholder="—" autocomplete="off"></label></div><p class="muted rider-identity-note">Nickname and number changes are previewed here until you click Apply. CoreMX online syncing still uses your Steam account.</p>
       <div class="section-title">Bike</div><div class="slot-grid bike-outfit-grid">${bikeTile('bikeAppearance', 'Model', 'bike')}${bikeTile('bikePaint', 'Livery', 'paint')}${bikeTile('bikeFont', 'Number font', 'shirt')}${bikeTile('tyres', 'Tyres', 'tyre')}</div>
       ${groups.map((g) => `<div class="section-title">${esc(g)}</div><div class="slot-grid">${lo.slots.filter((s) => s.group === g && s.id !== 'bikeAppearance').map(tile).join('')}</div>`).join('')}
@@ -2444,6 +2443,82 @@ function mountProfileControls() {
   const select = $('#riderProfile');
   if (select) select.addEventListener('change', async (e) => { S.rider.profile = e.target.value; S.rider.selectionDirty = true; S.rider.bikes = null; S.rider.bike = null; await renderRider($('#content')); });
 }
+
+// ---------- Saved setups (ride profiles): stored in CoreMX on this PC only ----------
+S.rideSetups = null;
+function setupsHtml() {
+  if (!S.rideSetups) { api.invoke('setups:list').then((l) => { S.rideSetups = l; const card = $('#setupsCard'); if (card) card.innerHTML = setupsHtml(); }).catch(() => {}); return '<div class="muted">Loading…</div>'; }
+  const rows = S.rideSetups.map((x) => {
+    const bits = [bikeTitle(x.bike), x.values.helmet && x.values.helmet !== 'default' ? x.values.helmet.replace(/_/g, ' ') : '', x.riderNumber ? `#${x.riderNumber}` : ''].filter(Boolean);
+    return `<div class="setup-row"><span class="setup-ico">${icon('disk')}</span><div class="setup-txt"><b>${esc(x.name)}</b><small class="muted">${esc(bits.join(' · '))}</small></div>
+      <button class="btn btn-sm btn-primary" data-setup-apply="${esc(x.id)}">Apply</button>
+      <button class="btn btn-sm btn-icon" data-setup-save-over="${esc(x.id)}" title="Save what's shown over this setup">${icon('upload')}</button>
+      <button class="btn btn-sm btn-icon" data-setup-rename="${esc(x.id)}" title="Rename">${icon('paint')}</button>
+      <button class="btn btn-sm btn-icon" data-setup-delete="${esc(x.id)}" title="Delete">${icon('trash')}</button></div>`;
+  }).join('');
+  return `${rows || '<p class="muted setups-empty">Save the bike, livery, gear, nickname and number you see here, then switch back to it in one click. Saved on this PC only.</p>'}<button class="btn btn-sm setups-save" data-setup-save>${icon('plus')}Save this setup</button>`;
+}
+function setupFromScreen() {
+  const R = S.rider, lo = R.lo || {};
+  const values = {};
+  for (const slot of ['bikePaint', 'tyres', 'bikeFont', 'rider', 'helmet', 'helmetPaint', 'gogglesPaint', 'suitPaint', 'protection', 'protectionPaint', 'glovesPaint', 'boots', 'bootsPaint']) if (lo.current && lo.current[slot] != null) values[slot] = lo.current[slot];
+  return { bike: R.bike, values, nickname: lo.identity?.nickname || '', riderNumber: lo.identity?.riderNumber || '' };
+}
+function setupNameDialog(title, value, okLabel) {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal({ title: esc(title), size: 'sm', body: `<div class="field"><label>Name</label><input class="input" id="setupName" maxlength="60" value="${esc(value || '')}" placeholder="Race day, Practice, Supercross…"></div>`,
+      foot: `<button class="btn" data-close>Cancel</button><button class="btn btn-primary" data-ok>${esc(okLabel)}</button>`, onClose: () => { if (!done) resolve(null); } });
+    const input = $('#setupName', m); input.focus(); input.select();
+    const ok = () => { if (!input.value.trim()) { input.focus(); return; } done = true; m.close(); resolve(input.value.trim()); };
+    $('[data-ok]', m).addEventListener('click', ok);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
+  });
+}
+async function applySetup(id) {
+  const x = (S.rideSetups || []).find((s) => s.id === id);
+  if (!x) return;
+  let r = await api.invoke('setups:apply', id, 'ask');
+  if (r.running) {
+    const choice = await new Promise((resolve) => {
+      let done = false;
+      const m = modal({ title: 'Close MX Bikes to apply?', size: 'sm', body: `<p>MX Bikes is open, and it saves over your profile when it closes. Close it to apply <b>${esc(x.name)}</b>?</p>`,
+        foot: `<button class="btn" data-close>Cancel</button><button class="btn" data-later>Apply when I close it</button><button class="btn btn-primary" data-ok>Close MX Bikes</button>`, onClose: () => { if (!done) resolve(null); } });
+      $('[data-ok]', m).addEventListener('click', () => { done = true; m.close(); resolve('close'); });
+      $('[data-later]', m).addEventListener('click', () => { done = true; m.close(); resolve('queue'); });
+    });
+    if (!choice) return;
+    r = await api.invoke('setups:apply', id, choice);
+  }
+  const gone = (r.missing || []).map((g) => `<li>${esc(g.label)} <b>${esc(String(g.value).replace(/_/g, ' '))}</b> ${esc(g.why)}</li>`).join('');
+  if (r.applied === false) { toast(`<b>Couldn't apply ${esc(x.name)}</b><ul class="setup-gone">${gone}</ul>`, 'err', 9000); return; }
+  const head = r.queued ? `<b>${esc(x.name)}</b> applies when MX Bikes closes` : `Applied <b>${esc(x.name)}</b> to profile ${esc(r.profile || '')}`;
+  toast(gone ? `${head}. Left out:<ul class="setup-gone">${gone}</ul>` : head, gone ? 'info' : 'ok', gone ? 10000 : 3500);
+  const R = S.rider;
+  if (r.applied) { R.profile = r.profile || R.profile; R.bike = r.bike || R.bike; R.bikes = null; delete R.drafts[`${R.profile}|${R.bike}`]; R.identityDraft = {}; if (S.view === 'rider') renderRider($('#content')); }
+}
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-setup-save],[data-setup-save-over],[data-setup-apply],[data-setup-rename],[data-setup-delete]');
+  if (!t) return;
+  const card = () => { const c = $('#setupsCard'); if (c) c.innerHTML = setupsHtml(); };
+  try {
+    if (t.dataset.setupApply) { t.disabled = true; await applySetup(t.dataset.setupApply); t.disabled = false; return; }
+    const x = (S.rideSetups || []).find((s) => s.id === (t.dataset.setupSaveOver || t.dataset.setupRename || t.dataset.setupDelete));
+    if (t.hasAttribute('data-setup-save')) {
+      const name = await setupNameDialog('Save setup', '', 'Save'); if (!name) return;
+      S.rideSetups = await api.invoke('setups:save', { ...setupFromScreen(), name }); card(); toast(`Saved <b>${esc(name)}</b>`, 'ok', 2500);
+    } else if (x && t.dataset.setupSaveOver) {
+      if (!(await confirmBox('Save over this setup?', `<p>Replace <b>${esc(x.name)}</b> with the bike and gear shown now?</p>`, 'Save over'))) return;
+      S.rideSetups = await api.invoke('setups:save', { ...setupFromScreen(), id: x.id, name: x.name }); card(); toast(`Saved <b>${esc(x.name)}</b>`, 'ok', 2500);
+    } else if (x && t.dataset.setupRename) {
+      const name = await setupNameDialog('Rename setup', x.name, 'Rename'); if (!name) return;
+      S.rideSetups = await api.invoke('setups:rename', x.id, name); card();
+    } else if (x && t.dataset.setupDelete) {
+      if (!(await confirmBox('Delete setup?', `<p>Delete the saved setup <b>${esc(x.name)}</b>? Your game profile and mods aren't changed.</p>`, 'Delete', true))) return;
+      S.rideSetups = await api.invoke('setups:delete', x.id); card();
+    }
+  } catch (err) { toast(esc(cleanErr(err)), 'err', 6000); }
+});
 
 function createProfileDialog() {
   const R = S.rider;
@@ -3253,8 +3328,8 @@ function drawSetup() {
       <div class="set-card" style="margin-bottom:10px"><label class="toggle"><input type="checkbox" data-pref="autoInstall" ${s.autoInstall ? 'checked' : ''}><span class="sw"></span><span><b>Install mods automatically</b><br><span class="muted">When the app is sure where a mod goes, it installs it straight away. Otherwise it asks.</span></span></label></div>
       <div class="set-card"><label class="toggle"><input type="checkbox" data-pref="autoImages" ${s.autoImages !== false ? 'checked' : ''}><span class="sw"></span><span><b>Find pictures for my mods</b><br><span class="muted">Fetch pictures for bikes and tracks from mxb-mods.com.</span></span></label></div>`;
   } else {
-    body = `<div class="setup-hero">${icon('check').replace('class="ico ', 'style="width:64px;height:64px;color:var(--ok)" class="ico ')}<h1>You're all set</h1><p>Your library is ready. Have fun out there.</p><p class="muted" style="margin-top:14px">Want a 30-second tour of where everything is? You can also click ${icon('info')} at the top any time for help on the page you're on.</p><button class="btn" data-setup="tour" style="margin-top:14px">${icon('sparkle')}Show me around</button></div>`;
-    next = 'Open my library';
+    body = `<div class="setup-hero">${icon('check').replace('class="ico ', 'style="width:64px;height:64px;color:var(--ok)" class="ico ')}<h1>You're all set</h1><p>Your library is ready. Have fun out there.</p></div>`;
+    next = 'Go to Home';
   }
   // Skipping the tour never skips signing in: tour pages jump to the sign-in steps, and each sign-in
   // step can be skipped on its own. Finding the game and the choices have no skip.
@@ -3279,11 +3354,10 @@ document.addEventListener('click', async (e) => {
     drawSetup(); return;
   }
   if (a === 'next' && setupStep < SETUP_STEPS.length - 1) { setupStep++; drawSetup(); return; }
-  // finish or skip (a tour or tip starts on the library afterwards)
-  S.env = await api.invoke('settings:set', { setupDone: true, tipsSeen: { ...(S.env.settings.tipsSeen || {}), library: a === 'tour' || (S.env.settings.tipsSeen || {}).library } });
+  // Finished: CoreMX opens on Home.
+  S.env = await api.invoke('settings:set', { setupDone: true });
   $('#setup').remove();
-  go('library');
-  if (a === 'tour' && typeof startTour === 'function') setTimeout(startTour, 400);
+  go('home');
   if (S.env.modsFound) { await rescan(true); setTimeout(backgroundImages, 1000); }
 });
 
@@ -3409,10 +3483,16 @@ function settingsTabs() {
 document.addEventListener('click', (e) => { const tab = e.target.closest('[data-settings-tab]'); if (tab) { S.settingsTab = tab.dataset.settingsTab; renderSettings($('#content')); } });
 function renderCreditsSettings(c) {
   c.innerHTML = `<div class="view"><div class="main"><div class="toolbar"><h2>Settings</h2>${settingsTabs()}</div><div class="scroller"><div class="settings">
-    <div class="set-card"><h3>Creator & Tester</h3><p>The people behind CoreMX.</p>
+    <div class="set-card"><h3>Creator</h3>
+      <div class="credit-person"><div class="credit-av">${icon('rider')}</div><div class="credit-txt"><div class="t">Rare621</div><div class="credit-role">Creator and developer</div>
+        <p>Rare621 designs and builds CoreMX: the mod manager, the online service, friend gear sync, the in-game plugin and the 3D rider and bike previews. CoreMX started as a way to stop hunting through folders and forum posts for mods, and grew into one place to get mods, set up your rider and ride with friends.</p>
+        <p class="muted">Ideas, bugs or a mod that won't install? Message Rare621 on Steam.</p></div>
+        <button class="btn btn-sm" data-open="https://steamcommunity.com/id/Rare621/" aria-label="Open Rare621's Steam profile">${icon('external')}Steam profile</button></div>
+    </div>
+    <div class="set-card"><h3>Testers</h3><p>Every version is tried by real riders before it's released. Thank you for the crashes you find so nobody else has to.</p>
       <div class="srv-list">
-        <div class="srv"><div class="srv-ico">${icon('rider')}</div><div class="srv-txt"><div class="t">Rare621</div><div class="m">Creator</div></div><button class="btn btn-sm" data-open="https://steamcommunity.com/id/Rare621/" aria-label="Open Rare621's Steam profile">${icon('external')}Steam profile</button></div>
-        <div class="srv"><div class="srv-ico">${icon('check')}</div><div class="srv-txt"><div class="t">Raze392</div><div class="m">Tester</div></div><button class="btn btn-sm" data-open="https://steamcommunity.com/id/Raze392/" aria-label="Open Raze392's Steam profile">${icon('external')}Steam profile</button></div>
+        <div class="srv" style="align-items:flex-start"><div class="srv-ico">${icon('check')}</div><div class="srv-txt"><div class="t">Raze392</div><div class="m credit-wrap">Tester, Windows. Tries every new version first: installs and updates, friend gear sync, joining and hosting servers.</div></div><button class="btn btn-sm" data-open="https://steamcommunity.com/id/Raze392/" aria-label="Open Raze392's Steam profile">${icon('external')}Steam profile</button></div>
+        <div class="srv" style="align-items:flex-start"><div class="srv-ico">${icon('monitor')}</div><div class="srv-txt"><div class="t">Zap</div><div class="m credit-wrap">Linux tester. Tests the Linux build of CoreMX with MX Bikes running through Steam's Proton: the AppImage, mods folders, friend sync and online play.</div></div></div>
       </div>
     </div>
     <div class="set-card"><h3>Credited work</h3><p>Work by others that CoreMX builds on. Thank you.</p>
