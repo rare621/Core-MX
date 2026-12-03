@@ -309,8 +309,12 @@ function readNode(b, cands, vs, vc, rawIdx, iend, rawTris, name, materials, node
     placed = true;
     const ranges = rawSubs.length ? rawSubs.map((s) => {
       const base = s.blockOff - subMatBack(b, s.blockOff);
-      const own = absoluteGroups && (shellBasis && /^face$/i.test(s.name) ? shellBasis : readMat4(b, base));
-      return [s.vertStart, Math.min(s.vertStart + s.vertCount, vc), own ? [own] : parents.get(base) || submeshTransform(b, iend, s.blockOff, nodeMatrixOnce), /^face$/i.test(s.name)];
+      const faceBasis = shellBasis && /^face$/i.test(s.name);
+      const own = absoluteGroups && (faceBasis ? shellBasis : readMat4(b, base));
+      // A part inside a group (e.g. shell, goggles and lens under "Helmet") is placed by its own
+      // matrix and then its group's: the own matrix alone puts it in the wrong place.
+      const grouped = !faceBasis && parents.get(base);
+      return [s.vertStart, Math.min(s.vertStart + s.vertCount, vc), own ? (grouped && grouped.length > 1 ? grouped : [own]) : parents.get(base) || submeshTransform(b, iend, s.blockOff, nodeMatrixOnce), /^face$/i.test(s.name)];
     }) : [[0, vc, []]];
     for (const [lo, hi, chain, face] of ranges) {
       for (let i = lo; i < hi; i++) {

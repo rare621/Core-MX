@@ -1963,10 +1963,23 @@ document.addEventListener('click', async (e) => {
   finally { button.disabled = false; }
 });
 
+// Progress ticks only move the bar and the size text. Replacing the whole row would replay its
+// entrance animation (and the bar's) on every tick, so the row jumped up and down while downloading.
 function updateJobInPlace(j) {
   const el = $(`[data-job="${j.id}"]`);
-  if (el) { const t = document.createElement('div'); t.innerHTML = jobHtml(j); el.replaceWith(t.firstElementChild); }
-  else if (S.view === 'downloads') renderDownloads($('#content'));
+  if (!el) { if (S.view === 'downloads') renderDownloads($('#content')); return; }
+  const t = document.createElement('div'); t.innerHTML = jobHtml(j);
+  const next = t.firstElementChild;
+  const bar = el.querySelector('.progress'), nextBar = next.querySelector('.progress');
+  const shape = (row) => { const c = row.cloneNode(true); c.querySelector('.progress')?.remove(); c.querySelector('.js span:nth-child(2)')?.remove(); return c.innerHTML; };
+  if (!!bar === !!nextBar && shape(el) === shape(next)) {
+    if (bar && nextBar) { bar.className = nextBar.className; bar.firstElementChild.style.width = nextBar.firstElementChild.style.width; }
+    const size = el.querySelector('.js span:nth-child(2)'), nextSize = next.querySelector('.js span:nth-child(2)');
+    if (size && nextSize && size.innerHTML !== nextSize.innerHTML) size.innerHTML = nextSize.innerHTML;
+    return;
+  }
+  next.style.animation = 'none'; // a status change: new content, but no slide-in again
+  el.replaceWith(next);
 }
 
 document.addEventListener('click', async (e) => {
