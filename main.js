@@ -799,6 +799,8 @@ const friendGear = require('./src/lib/friend-gear').create({
       // The player clicked "Open in browser" for it: a browser window may open.
       allowBrowser: !!opts.browser,
     });
+    // A bike livery goes on the bike the friend uses it on (when you have that bike).
+    if (opts.bike) j.opts = { ...(j.opts || {}), knownBike: opts.bike };
     runDownload(j);
     return j.id;
   },

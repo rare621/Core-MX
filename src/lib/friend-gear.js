@@ -60,6 +60,8 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
     return out;
   }
 
+  const jobOpts = (item) => (item.bike ? { bike: item.bike } : {});
+
   // Install `source` ({ postId, link, download }) if its page still offers that download.
   async function fromPage(source, item, via) {
     const postId = Number(source && source.postId);
@@ -72,7 +74,7 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
     // exact: this very download was installed in the background with the same file (catalog v28): only it.
     const dl = free.find((d) => d.url === source.download) || (!item.exact && free.length === 1 ? free[0] : null);
     if (!dl) return false;
-    Object.assign(item, { state: 'installing', via, postId, title: post.title, link: post.link, error: null, post, dl, jobId: startJob(post, dl, item.who) });
+    Object.assign(item, { state: 'installing', via, postId, title: post.title, link: post.link, error: null, post, dl, jobId: startJob(post, dl, item.who, jobOpts(item)) });
     return true;
   }
 
@@ -99,7 +101,7 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
       if (!dl) continue;
       const postId = post.id || summary.id;
       item.tried.add(postId);
-      Object.assign(item, { state: 'installing', via: 'search', postId, title: post.title, link: post.link, error: null, jobId: startJob(post, dl, item.who) });
+      Object.assign(item, { state: 'installing', via: 'search', postId, title: post.title, link: post.link, error: null, post, dl, jobId: startJob(post, dl, item.who, jobOpts(item)) });
       return true;
     }
     return false;
@@ -125,7 +127,8 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
   // service instead). Asked again without pageOnly (that failed too), it goes on to the name search.
   // exact: source is a catalog entry with this exact file (same SHA-256), installed in the background
   // by other riders: only that download is used, and no other catalog page.
-  function find({ slot, name, source = null, who = '', catalogKey = null, pageOnly = false, exact = false }) {
+  // bike: for a bike livery, the bike folder the other rider uses it on; the install puts it there.
+  function find({ slot, name, source = null, who = '', catalogKey = null, pageOnly = false, exact = false, bike = '' }) {
     if (!enabled() || !name) return;
     const key = keyOf(slot, name);
     const old = items.get(key);
@@ -138,7 +141,7 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
       }
       return;
     }
-    const item = { state: 'searching', slot, name, source, who, catalogKey, pageOnly, exact, tried: new Set(), steps: exact ? { catalog: true } : {} };
+    const item = { state: 'searching', slot, name, source, who, catalogKey, pageOnly, exact, bike: slot === 'bikePaint' && bike ? String(bike) : '', tried: new Set(), steps: exact ? { catalog: true } : {} };
     items.set(key, item);
     next(item);
   }
@@ -171,7 +174,7 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
   function openInBrowser(slot, name) {
     const item = items.get(keyOf(slot, name));
     if (!item || !item.post || !item.dl) return false;
-    Object.assign(item, { state: 'installing', error: null, jobId: startJob(item.post, item.dl, item.who, { browser: true }) });
+    Object.assign(item, { state: 'installing', error: null, jobId: startJob(item.post, item.dl, item.who, { ...jobOpts(item), browser: true }) });
     onChange(item);
     return true;
   }

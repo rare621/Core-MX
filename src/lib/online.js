@@ -138,7 +138,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
         if (u.state === 'unavailable') {
           seenMissing.add(key);
           if (!UNFETCHABLE.test(u.error || '') && !blockedBy(r, u.slot)) {
-            findGear({ slot: u.slot, name: cur[u.slot], source: u.source || null, who: r.name || '', catalogKey: catalogKeys.keyForItem(u.slot, cur[u.slot], cur, r.bike) });
+            findGear({ slot: u.slot, name: cur[u.slot], source: u.source || null, who: r.name || '', catalogKey: catalogKeys.keyForItem(u.slot, cur[u.slot], cur, r.bike), bike: r.bike });
             if (gearStatus(u.slot, cur[u.slot])?.state === 'installed') gearStillMissing(u.slot, cur[u.slot]);
           }
         } else if (u.state === 'have' && seenMissing.delete(key)) pendingReload.add(RELOAD_FOR[u.slot]);
@@ -198,7 +198,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     const match = own ? {} : await exactMatch(catalogKey, it.sha256);
     const exact = own || match.entry;
     if (!exact) return match.outdated ? { state: 'outdated' } : null;
-    findGear({ slot: it.slot, name, source: exact, who: lo.name || '', catalogKey, pageOnly: true, exact: true });
+    findGear({ slot: it.slot, name, source: exact, who: lo.name || '', catalogKey, pageOnly: true, exact: true, bike: lo.bike });
     let st = gearStatus(it.slot, name);
     // Installed, yet the file still isn't there: not in that download. The next option, or the service.
     if (st && st.state === 'installed') { gearStillMissing(it.slot, name); st = gearStatus(it.slot, name); }
@@ -225,7 +225,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     for (const r of results || []) for (const it of r.items || []) {
       if (!it.value || (friends && it.state === 'offline') || !givenUp(it) || blockedBy(r, it.slot)) continue;
       const cur = Object.fromEntries((r.equipped || []).map((e) => [e.slot, e.value]));
-      findGear({ slot: it.slot, name: it.value, source: it.source || null, who: r.name || '', catalogKey: catalogKeys.keyForItem(it.slot, it.value, cur, r.bike) });
+      findGear({ slot: it.slot, name: it.value, source: it.source || null, who: r.name || '', catalogKey: catalogKeys.keyForItem(it.slot, it.value, cur, r.bike), bike: r.bike });
     }
   }
   // Each missing item's MXB Mods fetch state (u.find: searching, installing, installed, nomatch, failed).

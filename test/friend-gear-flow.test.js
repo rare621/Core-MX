@@ -52,3 +52,17 @@ test('a friend item whose download needs a browser can be opened there on reques
   assert.equal(fg.status('helmet', 'TLD SE5').state, 'installing');
   assert.equal(fg.openInBrowser('helmet', 'Unknown'), false);
 });
+
+test("a friend's bike livery is installed with the bike they use it on", async () => {
+  const started = [];
+  const fg = require('../src/lib/friend-gear').create({
+    site: { post: async () => ({ id: 7, title: 'Camo kit', link: 'https://mxb-mods.com/camo/', downloads: [{ url: 'https://mxb-mods.com/dl/camo.zip', label: 'Download' }] }), search: async () => ({ posts: [] }) },
+    startJob: (post, dl, who, opts = {}) => { started.push(opts); return 'job' + started.length; },
+    jobStatus: () => ({ status: 'downloading' }), isInstalled: () => false,
+  });
+  fg.find({ slot: 'bikePaint', name: 'Camo', bike: 'MX2OEM_2023_Kawasaki_KX250', source: { postId: 7, link: 'https://mxb-mods.com/camo/', download: 'https://mxb-mods.com/dl/camo.zip' }, exact: true, pageOnly: true });
+  fg.find({ slot: 'helmet', name: 'SE5', bike: 'MX2OEM_2023_Kawasaki_KX250', source: { postId: 8, link: 'https://mxb-mods.com/se5/', download: 'https://mxb-mods.com/dl/camo.zip' }, exact: true, pageOnly: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(started[0], { bike: 'MX2OEM_2023_Kawasaki_KX250' });
+  assert.equal(started.length === 1 || !started[1].bike, true, 'only liveries carry the bike');
+});

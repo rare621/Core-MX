@@ -405,7 +405,7 @@ async function joinLiveServer(s) {
     const parts = [ready ? `${plural(ready, 'file')} · ${fmt(sizeOf(r))}` : '', uploading ? `${plural(uploading, 'file')} uploading from their CoreMX` : '', offline ? `${plural(offline, 'file')} when their CoreMX is online` : ''].filter(Boolean);
     return `<label class="sr-row"><input type="checkbox" data-sr="${i}" ${ready || uploading ? 'checked' : ''}><span class="fr-av">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
       <span class="sr-txt"><b>${esc(r.name)}</b><small>${parts.join(' · ')}${r.bikeName || r.bike ? ` · ${esc(prettyBikeId(r.bikeName || r.bike))}` : ''}</small>
-      ${needs.length ? `<small class="sr-warn">Needs ${needs.map((n) => esc(n.name.replace(/_/g, ' '))).join(', ')} to show fully</small>` : ''}${paid ? `<small class="muted">${paid} paid item${paid > 1 ? 's' : ''} not shared</small>` : ''}</span>
+      ${needs.filter((n) => !needInstalling(n, [...r.items, ...(r.unavailable || [])])).length ? `<small class="sr-warn">Needs ${needs.filter((n) => !needInstalling(n, [...r.items, ...(r.unavailable || [])])).map((n) => esc(n.name.replace(/_/g, ' '))).join(', ')} to show fully</small>` : ''}${needs.some((n) => needInstalling(n, [...r.items, ...(r.unavailable || [])])) ? `<small class="muted">Installing ${needs.filter((n) => needInstalling(n, [...r.items, ...(r.unavailable || [])])).map((n) => esc(n.name.replace(/_/g, ' '))).join(', ')}…</small>` : ''}${paid ? `<small class="muted">${paid} paid item${paid > 1 ? 's' : ''} not shared</small>` : ''}</span>
       <span class="sr-via" title="${r.via === 'name' ? 'Their Steam name matches a rider on this server' : 'Their game plugin reports this server'}">${r.via === 'name' ? 'Name match' : 'On server'}</span></label>`;
   };
   const m = modal({
@@ -505,6 +505,23 @@ async function setLiveServerAddress(server) {
 // ---------- Friends ----------
 // Layout: a slim online line, then your friends (status, join, their synced paints), then a small
 // "Sharing" card. Adding friends happens in one popup (Steam friends, or a friend code).
+// A model a synced paint waits for (n: { kind, name }) that is being installed right now: by friend
+// sync for the same rider (entries: their items and unavailable gear), or any running download
+// whose title names it. Then the row says "installing", not "needs".
+const NEED_SLOT = { helmet: 'helmet', boots: 'boots', protection: 'protection', bike: 'bike' };
+const squash = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function needInstalling(n, entries = []) {
+  const slot = NEED_SLOT[n.kind];
+  if (slot && entries.some((e) => e && e.slot === slot && (e.state === 'page' || ['searching', 'installing'].includes(e.find && e.find.state)))) return true;
+  const want = squash(n.name);
+  if (want.length < 4 || typeof S === 'undefined' || !S.jobs) return false;
+  return [...S.jobs.values()].some((j) => ['queued', 'downloading', 'extracting', 'installing'].includes(j.status) && (squash(j.title).includes(want) || want.includes(squash(j.title)) && squash(j.title).length >= 6));
+}
+const needKind = (n) => ({ bike: 'bike', helmet: 'helmet', boots: 'boots', protection: 'protector' }[n.kind] || n.kind);
+function needLabel(n, entries) {
+  return needInstalling(n, entries) ? `Installing ${needKind(n)} ${n.name.replace(/_/g, ' ')}… it shows once that finishes` : '';
+}
+
 function friendGearSummary(items) {
   const files = items || [];
   const got = files.filter((it) => it.state === 'downloaded' || it.state === 'have').length;
@@ -564,7 +581,7 @@ async function renderFriends(c) {
     const protectedItems = (p.unavailable || []).filter((it) => /paid|store-protected/i.test(it.error || ''));
     return `<div class="fr-loadout">${bike ? `<div class="fr-bike">${icon('bike')}<span>${esc(bike)}</span></div>` : ''}${p.items.length ? `<div class="fr-sync-state ${summary.queued || summary.attention ? 'pending' : summary.complete ? 'complete' : ''}">${icon(summary.complete && !summary.queued && !summary.attention ? 'check' : 'refresh')}<span>${esc(summary.text)}</span></div>` : ''}
       ${paidModsSummary(protectedItems)}
-      ${need.map((n) => `<button class="fr-need" data-act="paint-get" data-name="${esc(n.name)}" title="Search Get Mods for it">Needs ${esc({ bike: 'bike', helmet: 'helmet', boots: 'boots', protection: 'protector' }[n.kind] || n.kind)} ${esc(n.name.replace(/_/g, ' '))} ${icon('search')}</button>`).join('')}</div>`;
+      ${need.map((n) => needLabel(n, [...p.items, ...(p.unavailable || [])]) ? `<span class="fr-need installing">${icon('refresh')}${esc(needLabel(n, [...p.items, ...(p.unavailable || [])]))}</span>` : `<button class="fr-need" data-act="paint-get" data-name="${esc(n.name)}" title="Search Get Mods for it">Needs ${esc({ bike: 'bike', helmet: 'helmet', boots: 'boots', protection: 'protector' }[n.kind] || n.kind)} ${esc(n.name.replace(/_/g, ' '))} ${icon('search')}</button>`).join('')}</div>`;
   };
 
   const query = (S.live.friendQuery || '').trim().toLowerCase();
@@ -942,7 +959,7 @@ async function openFriendDetails(friend) {
       const itemDone = item && item.find && ['nomatch', 'failed', 'installed'].includes(item.find.state);
       const state = item ? (itemDone ? findLabel(item.find) : item.state === 'linkfailed' && item.error ? `Installing it from MXB Mods failed: ${item.error}` : stateLabels[item.state] || 'Shared') : unavailable ? unavailable.state === 'have' ? (unavailable.included === 'bike' ? 'Comes with the bike — you have it' : /paid|store-protected/i.test(unavailable.error || '') ? 'Paid mod — already installed' : 'Already installed') : unavailable.find ? findLabel(unavailable.find) : unavailable.source && !BOUND.test(unavailable.error || '') ? 'Too big or locked to send. CoreMX installs it from MXB Mods for you (see Downloads).' : unavailable.error : unsharedLabel(slot, outfit.equipped);
       const needs = item && item.needs || [];
-      return `<div class="friend-gear-row"><span class="slot-ico">${icon(({ helmet: 'helmet', bikePaint: 'bike', boots: 'boot', glovesPaint: 'glove' })[slot.slot] || 'shirt')}</span><div><b>${esc(slot.label)}</b><div>${esc(slot.value || 'Default')}</div><small class="${unavailable && unavailable.state !== 'have' || item && ['failed', 'linkfailed', 'nolink', 'outdated', 'name-taken', 'ready', 'page', 'waiting', 'waitsfor'].includes(item.state) ? 'sync-warning' : 'muted'}">${esc(state)}${item ? ` · ${fmtSize(item.size)}` : ''}</small>${unavailable && unavailable.state !== 'have' ? findButtons(unavailable, slot) : itemDone ? findButtons(item, slot) : ''}${item && needsBrowser(item) ? `<div><button class="btn btn-sm btn-primary" data-friend-browser="${esc(item.slot)}" data-name="${esc(item.value || '')}">${icon('external')}Open in browser</button></div>` : ''}${needs.map((n) => `<div class="sync-warning">Needs ${esc(n.name)} <button class="btn btn-sm" data-friend-find="${esc(n.name)}">Find model</button></div>`).join('')}</div></div>`;
+      return `<div class="friend-gear-row"><span class="slot-ico">${icon(({ helmet: 'helmet', bikePaint: 'bike', boots: 'boot', glovesPaint: 'glove' })[slot.slot] || 'shirt')}</span><div><b>${esc(slot.label)}</b><div>${esc(slot.value || 'Default')}</div><small class="${unavailable && unavailable.state !== 'have' || item && ['failed', 'linkfailed', 'nolink', 'outdated', 'name-taken', 'ready', 'page', 'waiting', 'waitsfor'].includes(item.state) ? 'sync-warning' : 'muted'}">${esc(state)}${item ? ` · ${fmtSize(item.size)}` : ''}</small>${unavailable && unavailable.state !== 'have' ? findButtons(unavailable, slot) : itemDone ? findButtons(item, slot) : ''}${item && needsBrowser(item) ? `<div><button class="btn btn-sm btn-primary" data-friend-browser="${esc(item.slot)}" data-name="${esc(item.value || '')}">${icon('external')}Open in browser</button></div>` : ''}${needs.map((n) => needLabel(n, [...(outfit.items || []), ...(outfit.unavailable || [])]) ? `<div class="muted">${esc(needLabel(n, [...(outfit.items || []), ...(outfit.unavailable || [])]))}</div>` : `<div class="sync-warning">Needs ${esc(n.name)} <button class="btn btn-sm" data-friend-find="${esc(n.name)}">Find model</button></div>`).join('')}</div></div>`;
     }).join('');
     $('.modal-body', m).innerHTML = `<div class="friend-session"><b>${l && l.online ? l.inGame ? 'In MX Bikes' : 'Online in the manager' : 'Offline'}</b>${l && l.inEvent ? `<div>${esc(l.server || 'In a session — the server name appears once they ride out')}${track ? ` · ${esc(track)}` : ''}${sessionLabel(l) ? ` · ${esc(sessionLabel(l))}` : ''}</div><div class="friend-session-actions">${track && missing ? '<button class="btn" data-friend-track>Download track</button>' : ''}${l.address ? `<button class="btn btn-primary" data-friend-modal-join>${icon('play')}${missing ? 'Get track & join' : 'Join friend'}</button>` : '<span class="muted">Join from the game server list until the server address is known.</span>'}</div>` : ''}</div><div data-friend-progress>${friendProgressHtml()}</div>${error ? `<div class="notice danger">${icon('alert')}<div>${esc(error)}</div></div>` : ''}${loading ? '<div class="loadmore"><div class="spinner"></div></div>' : outfit ? `<div class="friend-outfit-summary"><b>Currently equipped</b><span class="muted">${esc(prettyBikeId(outfit.bikeName || outfit.bike || ''))} · shared ${esc(timeAgo(outfit.at))}</span></div><p class="muted">Sync adds the missing files to your mods folder. Your own outfit stays selected.</p>${paidModsSummary(outfit?.unavailable || [])}${browserSummary(outfit?.items || [])}<div class="friend-gear-list">${rows}</div>` : '<div class="set-card muted">No outfit shared yet. Both riders need the latest manager and online server, outfit sync enabled, and must add each other as friends.</div>'}`;
     const list = $('.friend-gear-list', m);

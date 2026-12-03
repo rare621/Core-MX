@@ -362,7 +362,11 @@ function plan(files, ctx, opts = {}) {
   const installedInBase = new Set(listModels(modsDir, base).map((n) => n.toLowerCase()));
   const bikeRequirements = new Map(files.filter((f) => /\.pnt$/i.test(f.rel) && (paintModelsDir === 'bikes' || /(?:^|\/)bikes\/[^/]+\/paints\//i.test(f.rel))).map((f) => [f.rel, bikeLivery.requirement(f.rel, ctx.title)]));
   const bikeModels = bikeRequirements.size ? [...new Set([...listModels(modsDir, 'bikes'), ...files.filter((f) => /(?:^|\/)bikes\/[^/]+\.pkz$/i.test(f.rel) || base === 'bikes' && /\.pkz$/i.test(f.rel)).map((f) => path.posix.basename(f.rel).slice(0, -4))])] : [];
-  const bikeMatches = new Map([...bikeRequirements].map(([rel, req]) => [rel, bikeLivery.resolve(req, bikeModels, opts.paintTarget)]));
+  // knownBike: the bike folder another rider uses this exact livery on (friend sync). That bike is
+  // proven, so it is used as is, without name/year matching or a question.
+  const knownBike = opts.knownBike ? bikeModels.find((m) => m.toLowerCase() === String(opts.knownBike).toLowerCase()) : null;
+  if (knownBike) { opts = { ...opts, paintTarget: knownBike }; o.paintTarget = knownBike; }
+  const bikeMatches = new Map([...bikeRequirements].map(([rel, req]) => [rel, knownBike ? { status: 'match', target: knownBike, message: `The same bike your friend uses it on: ${knownBike}.` } : bikeLivery.resolve(req, bikeModels, opts.paintTarget)]));
   const bikeTargetChecks = bikeModels.map((name) => ({ name, status: [...bikeRequirements.values()].some((req) => bikeLivery.compare(req, name) === 'incompatible') ? 'incompatible' : [...bikeRequirements.values()].every((req) => bikeLivery.compare(req, name) === 'match') ? 'match' : 'unknown' }));
 
   let paintModels = [];

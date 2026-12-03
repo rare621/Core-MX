@@ -123,3 +123,14 @@ test('unknown years require review without a generic paint dependency popup', as
   assert.equal(reviewed.entries[0].dest, `bikes/${bike}/paints/KX250 Blue.pnt`);
   assert.equal(reviewed.bikeCompatibility.blocked, false); assert.equal(reviewed.confident, false);
 });
+
+test("a friend's livery goes on the bike they use it on, without a question", async (t) => {
+  const modsDir = await fixture(t, [bike, other]);
+  const files = [{ rel: 'KX250 Blue.pnt' }], ctx = { modsDir, categories: [37] };
+  const plan = installer.plan(files, ctx, { knownBike: other.toUpperCase() });
+  assert.equal(plan.entries[0].dest, `bikes/${other}/paints/KX250 Blue.pnt`, 'the friend\'s bike folder, matched without case');
+  assert.equal(plan.bikeCompatibility.blocked, false);
+  assert.equal(plan.confident, true, 'installs by itself');
+  const notHere = installer.plan(files, ctx, { knownBike: 'MX1OEM_2099_Nope' });
+  assert.equal(notHere.confident, false, 'a bike you do not have: the usual matching');
+});
