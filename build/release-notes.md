@@ -1,12 +1,10 @@
-CoreMX 1.0.59
+CoreMX 1.0.60
 
-This update makes friend gear easier to sort out and mod browsing a little smoother.
+CoreMX is coming to Linux! This is an experimental first build, so some things may have problems. If you try it with MX Bikes through Steam Proton, please let me know what works and what doesn't.
 
-- Gear that CoreMX installs for a friend stays out of your Rider choices. Want to wear it yourself? Open the mod and choose **Move to my gear**.
-- If a friend's gear download needs a browser, Friends now gives you an **Open in browser** button. CoreMX won't pop open a browser while syncing in the background.
-- Paints that need a bike or rider model you don't have will wait until you install that model, instead of asking you to pick the wrong place for them.
-- The setup tour has a **Skip tour** button while keeping the sign-in choices available.
-- Get Mods now has a clear-search button and a **No model needed** filter for rider kits.
-- Bike livery matching recognizes more brands and models. A different model year now gets a warning for you to check instead of being rejected outright.
+- Linux users can download the AppImage or tar.gz from this release. Run MX Bikes through Steam Proton once before opening CoreMX so it can find your game folders.
+- Grouped helmet parts now install in the right place.
+- The Downloads list stays put while jobs update instead of jumping around.
+- Friend sync handles bike liveries more carefully and shows when gear is waiting for a bike or rider model to finish installing.
 
-Thanks for the reports and for sticking with the updates!
+Thanks for helping me test and improve CoreMX!
