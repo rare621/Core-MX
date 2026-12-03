@@ -691,3 +691,11 @@ body[data-background="slate"] .content { background: rgba(12, 13, 17, .43); }
 
 /* A model a synced paint waits for that is installing right now: progress, not a warning. */
 .fr-need.installing { background: rgba(255, 255, 255, .06); color: var(--text-2); cursor: default; }
+
+/* Synced from friends: one card per MXB Mods pack (a stack), opening its variants. */
+.card.pack-card { position: relative; }
+.card.pack-card::before, .card.pack-card::after { content: ""; position: absolute; left: 10px; right: 10px; height: 10px; border-radius: 18px 18px 0 0; background: rgba(255, 255, 255, .035); box-shadow: var(--hairline); pointer-events: none; }
+.card.pack-card::before { top: -6px; left: 16px; right: 16px; opacity: .55; }
+.card.pack-card::after { top: -3px; }
+.pack-count { position: absolute; z-index: 3; top: 14px; left: 14px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; background: rgba(0, 0, 0, .6); backdrop-filter: blur(6px); }
+.pack-worn { color: var(--accent-2); font-weight: 600; }
