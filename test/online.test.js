@@ -513,3 +513,40 @@ test('v30: between syncs a friend item keeps what the last sync found (no flippi
   for (let i = 0; i < 3; i++) await client.refreshFriendGear(true);
   assert.equal(changes.length, before, 'nothing changed: the page is not redrawn again and again');
 });
+
+test('Go offline stays signed in (never /v1/unregister) and survives a restart; Sign out signs out only this PC', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts = {}) => {
+    calls.push({ route: new URL(url).pathname, auth: opts.headers?.authorization, pc: opts.headers?.['x-coremx-pc'], body: opts.body ? JSON.parse(opts.body) : null });
+    if (/health$/.test(url)) return new Response(JSON.stringify({ ok: true, version: 32, features: ['steam-signin', 'devices', 'bios'] }));
+    if (/account$/.test(url)) return new Response(JSON.stringify({ devices: [{ id: 'a', name: 'DESK', current: true, active: true }], device: { active: true, activeName: 'DESK', otherInUse: false } }));
+    return new Response(JSON.stringify({ ok: true, device: { active: false, activeName: 'LAPTOP', otherInUse: true } }));
+  });
+  const f = fixture({ defaultUrl: 'http://192.168.0.38:60000' });
+  await f.client.refresh();
+  assert.ok(calls.some((c) => c.route === '/v1/presence' && c.pc), 'signed-in requests name this PC');
+  assert.deepEqual(f.client.status().service.device, { active: false, activeName: 'LAPTOP', otherInUse: true });
+  await f.client.disconnect();
+  assert.ok(!calls.some((c) => c.route === '/v1/unregister'), 'Go offline never deletes the account');
+  assert.equal(f.config().token, null);
+  assert.equal(f.config().savedToken, 'fixture-token');
+  assert.equal(f.client.status().service.offline, true);
+  assert.equal(f.client.status().service.connected, false);
+  // A restart: a new client on the same saved settings stays offline.
+  const restarted = online.create({ store: { get: (k) => (k === 'online' ? f.config() : k === 'friends' ? [] : undefined), set: () => {} }, appDir: __dirname, userDir: () => null, installDir: () => null, isGameRunning: async () => false, steamId: () => '76561198000000000', steamName: () => 'Fixture', defaultUrl: 'http://192.168.0.38:60000', onChange: () => {} });
+  assert.equal(restarted.status().service.offline, true);
+  // The account card works while offline, with the kept sign-in.
+  assert.equal((await f.client.account()).devices[0].name, 'DESK');
+  assert.equal(calls.at(-1).auth, 'Bearer fixture-token');
+  // Back online: the same sign-in, no Steam sign-in needed.
+  await f.client.connect();
+  assert.equal(f.config().token, 'fixture-token');
+  assert.equal(f.client.status().service.offline, false);
+  // Sign out: this PC only, the account stays unless asked.
+  await f.client.signOut();
+  const out = calls.find((c) => c.route === '/v1/signout');
+  assert.deepEqual(out.body, { deleteAccount: false });
+  assert.equal(f.config().token, null);
+  assert.equal(f.config().savedToken, null);
+  assert.equal(f.client.status().service.offline, false, 'signed out, not just offline');
+});

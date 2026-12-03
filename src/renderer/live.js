@@ -110,10 +110,55 @@ function openMissingGear() {
   });
 }
 
+// ---------- Two PCs on one Steam account (service v32) ----------
+// Only one PC publishes presence and gear. A paused PC shows a line at the top; when both PCs are in use
+// the rider is asked once per start of CoreMX whether to use this one.
+let pcAsked = false;
+async function useThisPc() {
+  try { S.live.status = await api.invoke('online:useDevice', 'claim'); drawPcBar(S.live.status); toast('Rider and gear sync now use this PC', 'ok', 3000); }
+  catch (err) { toast(esc(cleanErr(err)), 'err', 6000); }
+}
+function drawPcBar(st) {
+  const d = st?.service?.connected ? st.service.device : null;
+  let bar = $('#pcBar');
+  if (!d || d.active || !d.activeName) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'pcBar'; bar.className = 'pc-bar'; document.body.append(bar); }
+  const html = `${icon('monitor')}<span>Rider sync is on <b>${esc(d.activeName)}</b></span><button class="btn btn-sm" data-use-pc>Use this PC</button>`;
+  if (bar.innerHTML !== html) bar.innerHTML = html;
+  if (d.otherInUse && !pcAsked && !$('#pcAsk')) {
+    pcAsked = true;
+    const m = modal({
+      title: 'Use this PC?', size: 'sm',
+      body: `<div id="pcAsk"><p>CoreMX is active on <b>${esc(d.activeName)}</b>. Use this PC for your rider and gear sync?</p><p class="muted">Friends then see this PC's bike, gear and server. Nothing is copied between your PCs.</p></div>`,
+      foot: `<span class="grow"></span><button class="btn" data-close>Not now</button><button class="btn btn-primary" data-use-pc>Use this PC</button>`,
+    });
+    m.addEventListener('click', (e) => { if (e.target.closest('[data-use-pc]')) { m.close(); useThisPc(); } });
+  }
+}
+document.addEventListener('click', (e) => { if (e.target.closest('#pcBar [data-use-pc]')) useThisPc(); });
+// Using CoreMX here tells the service this PC is in use (at most once a minute): an idle PC hands over quietly.
+let pcUseAt = 0;
+function notePcUse() {
+  if (Date.now() - pcUseAt < 60 * 1000 || !S.live.status?.service?.connected) return;
+  pcUseAt = Date.now();
+  api.invoke('online:useDevice', 'use').then((st) => { if (st) { S.live.status = st; drawPcBar(st); } }).catch(() => {});
+}
+if (typeof window !== 'undefined') for (const ev of ['pointerdown', 'keydown', 'focus']) window.addEventListener(ev, notePcUse, { passive: true });
+// Go offline keeps the sign-in: the Offline chip (and Go online) turn online features back on.
+async function goBackOnline() {
+  try { S.live.status = await api.invoke('online:connect'); toast(S.live.status?.service?.connected ? 'Back online' : 'Sign in with Steam to go online', 'ok', 3000); }
+  catch (err) { toast(esc(cleanErr(err)), 'err', 6000); }
+  renderRail();
+  if (S.view === 'friends' || S.view === 'online') { S.live.friends = null; S.view === 'friends' ? renderFriends($('#content')) : renderOnline($('#content')); }
+  if (S.view === 'settings') renderSettings($('#content'));
+}
+
 api.on('online:status', (st) => {
   const previous = S.live.status;
   S.live.status = st;
   noteMissingGear(st);
+  drawPcBar(st);
+  if (!!previous?.service?.offline !== !!st?.service?.offline) renderRail();
   if (st?.service?.connected && st.service.verified === false && !st.service.signingIn) askToVerify();
   const signKey = (x) => JSON.stringify([x?.service?.connected, x?.service?.needsSignIn, x?.service?.signingIn, x?.service?.verified]);
   if (previous && signKey(previous) !== signKey(st) && (S.view === 'friends' || S.view === 'online')) { S.live.friends = null; setTimeout(() => (S.view === 'friends' ? renderFriends($('#content')) : renderOnline($('#content'))), 0); }
@@ -755,7 +800,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (act === 'paint-get') { findMod(a.dataset.name); return; }
-  if (act === 'live-disconnect') { if (await confirmBox('Go offline', 'Stop using online features? Friends stop seeing you and paint sync pauses. You can go online again any time.', 'Go offline', true)) busy(async () => { S.live.status = await api.invoke('online:disconnect'); rerender(); })(); return; }
+  if (act === 'live-disconnect') { if (await confirmBox('Go offline', 'Pause online features on this PC? Friends stop seeing you and gear sync pauses. You stay signed in, and it stays offline until you click <b>Offline</b> at the top to go back online.', 'Go offline', true)) busy(async () => { S.live.status = await api.invoke('online:disconnect'); renderRail(); rerender(); })(); return; }
   if (act === 'live-refresh') return busy(async () => {
     // A manual click always bypasses the one-minute cache.  Redraw after the
     // request so the player can see the server-list timestamp change.

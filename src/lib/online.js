@@ -3,6 +3,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const os = require('os');
 const paintsync = require('./paintsync');
 const { MAX_FILE } = require('./gear-sync');
 
@@ -376,17 +377,32 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
   }
 
   // ---------- backend calls ----------
+  // This PC's name, sent with signed-in requests (service v32 keeps one sign-in per PC).
+  const pcName = () => String(os.hostname() || 'This PC').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) || 'This PC';
+  // Whether this PC is the one publishing presence and gear (service v32): { active, activeName, otherInUse }.
+  let device = null;
+  function noteDevice(d) {
+    if (!d || typeof d !== 'object') return;
+    const next = { active: !!d.active, activeName: d.activeName ? String(d.activeName).slice(0, 40) : null, otherInUse: !!d.otherInUse };
+    if (JSON.stringify(next) === JSON.stringify(device)) return;
+    const resumed = device && !device.active && next.active;
+    device = next;
+    if (resumed) { lastSent = ''; syncPaints().catch(() => {}); }
+    onChange(status());
+  }
   function busyError() {
     return new Error(`Online service is busy. Retrying in ${Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))} seconds.`);
   }
   async function request(route, options) {
     const base = (cfg().url || '').replace(/\/+$/, '');
     if (!base) throw new Error('No online service set up');
-    const key = base + ':' + (cfg().token || '');
+    const { token: tokenOverride, ...fetchOptions } = options;
+    const token = tokenOverride || cfg().token;
+    const key = base + ':' + (token || '');
     if (key === retryKey && Date.now() < retryAt) throw busyError();
-    const headers = { ...options.headers };
-    if (cfg().token) headers.authorization = `Bearer ${cfg().token}`;
-    const res = await fetch(base + route, { ...options, headers })
+    const headers = { ...fetchOptions.headers };
+    if (token) { headers.authorization = `Bearer ${token}`; headers['x-coremx-pc'] = pcName(); }
+    const res = await fetch(base + route, { ...fetchOptions, headers })
       .catch((e) => { throw new Error(`Couldn't reach the online service (${e.cause ? e.cause.code || e.cause.message : e.message})`); });
     if (res.status === 429) {
       const header = res.headers?.get('retry-after');
@@ -398,7 +414,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     return res;
   }
   // Until the account is verified with Steam (service v25+), only these work; the rest is not sent.
-  const UNVERIFIED_OK = new Set(['GET /v1/health', 'GET /v1/me', 'POST /v1/auth/steam/start', 'POST /v1/auth/steam/poll', 'POST /v1/unregister',
+  const UNVERIFIED_OK = new Set(['GET /v1/health', 'GET /v1/me', 'POST /v1/auth/steam/start', 'POST /v1/auth/steam/poll', 'POST /v1/unregister', 'POST /v1/signout',
     'GET /v1/notifications', 'POST /v1/notifications/read', 'POST /v1/notifications/seen', 'POST /v1/notifications/delete', 'GET /v1/admin/role']);
   function call(method, route, body) {
     if (cfg().token && cfg().verified === false && !UNVERIFIED_OK.has(`${method} ${route.split('?')[0]}`)) return Promise.reject(new Error('Verify your account with Steam to use CoreMX online.'));
@@ -410,8 +426,8 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     if (share) pendingCalls.set(key, run);
     return run;
   }
-  async function jsonCall(method, route, body) {
-    const res = await request(route, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) });
+  async function jsonCall(method, route, body, token) {
+    const res = await request(route, { method, token, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) });
     const data = await res.json().catch(() => ({}));
     // The token stopped working (signed in elsewhere took the account back, or the account was
     // removed): sign in with Steam again.
@@ -589,6 +605,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     try {
       const result = await call('POST', '/v1/presence', { name: steamName() || c.name || '', share: c.share !== false, state });
       activeUsers = Number.isInteger(result.activeUsers) ? result.activeUsers : null;
+      noteDevice(result.device);
       // Someone needs files you wear that aren't uploaded yet: share now (uploads only those).
       if (Array.isArray(result.upload) && result.upload.length && c.paintSync !== false) syncPaints().catch(() => {});
       lastSent = key; lastSentAt = Date.now(); lastError = null;
@@ -627,7 +644,9 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
       game: { running: gameRunning },
       presence: current,
       service: { url: c.url || '', defaultUrl: defaultUrl || '', connected: !!c.token, id: c.id || null, name: steamName() || c.name || '', share: c.share !== false, error: lastError, activeUsers,
-        needsSignIn: !c.token && needsSignIn, signingIn: signing ? { confirmed: signing.confirmed } : null, verified: c.token ? (c.verified ?? null) : null },
+        needsSignIn: !c.token && needsSignIn, signingIn: signing ? { confirmed: signing.confirmed } : null, verified: c.token ? (c.verified ?? null) : null,
+        // Go offline keeps the sign-in (savedToken): the Offline chip turns online features back on.
+        offline: !c.token && !!c.optedOut && !!c.savedToken, pc: pcName(), device: c.token ? device : null },
       serverShare: c.serverShare !== false,
       upnp: { enabled: c.upnp !== false, state: upnp.state, error: upnp.error, at: upnp.at, port: HOST_PORT, doubleNat: !!upnp.doubleNat, firewall: upnp.firewall || null, hosting: !!upnp.hostingSince },
       paintSync: { enabled: c.paintSync !== false, busy: paint.busy, error: paint.error, shared: paint.shared, unavailable: paint.unavailable, unlinked: paint.unlinked || null, progress: paint.progress, friends: paint.report, at: paint.at, received: Object.keys(c.received || {}).length, waiting: paint.waiting, needsYou: needsYou() },
@@ -719,7 +738,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
         if (signing !== mine) break;
         const p = await call('POST', '/v1/auth/steam/poll', { state: r.state, secret: r.secret, ...(mine.code ? { code: mine.code } : {}) });
         if (p.done) {
-          setCfg({ url: defaultUrl, token: p.token, id: p.id, name: p.name || steamName() || '', verified: true, optedOut: false });
+          setCfg({ url: defaultUrl, token: p.token, id: p.id, name: p.name || steamName() || '', verified: true, optedOut: false, savedToken: null, savedId: null });
           needsSignIn = false; lastError = null; lastSent = '';
           signing = null; onChange(status());
           await readState().catch(() => {});
@@ -753,7 +772,8 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     if (!sid) throw new Error('Sign in to Steam on this PC first — your Steam ID is your friend code.');
     const prev = cfg();
     name = steamName() || name || prev.name || '';
-    setCfg({ url: u, token: sameService(prev.url) ? prev.token : null, id: sameService(prev.url) ? prev.id : null, name, optedOut: false });
+    const keep = sameService(prev.url);
+    setCfg({ url: u, token: keep ? prev.token || prev.savedToken || null : null, id: keep ? prev.id || prev.savedId || null : null, name, optedOut: false, savedToken: null, savedId: null });
     const health = await call('GET', '/v1/health');
     if (!cfg().token) {
       if (steamSignIn(health)) { needsSignIn = true; lastError = null; onChange(status()); return status(); }
@@ -768,10 +788,62 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     syncPaints().catch(() => {});
     return status();
   }
+  // Go offline: pause online features on this PC and stay signed in (it used to call /v1/unregister,
+  // which deleted the account and signed out the other PC). Remembered across restarts.
   async function disconnect() {
-    if (cfg().token) await call('POST', '/v1/unregister').catch(() => {});
-    setCfg({ token: null, id: null, optedOut: true });
-    adminKey = '';
+    const c = cfg();
+    if (c.token) setCfg({ savedToken: c.token, savedId: c.id, token: null, id: null });
+    setCfg({ optedOut: true });
+    device = null; adminKey = '';
+    return status();
+  }
+  // Sign out of CoreMX on this PC only. On the last signed-in PC the account and friends list can be
+  // deleted too (deleteAccount). Services before v32 can only remove the whole account.
+  async function signOut({ deleteAccount = false } = {}) {
+    const c = cfg(), token = c.token || c.savedToken;
+    if (token) {
+      const v32 = await serviceHas('devices');
+      if (v32) await jsonCall('POST', '/v1/signout', { deleteAccount: !!deleteAccount }, token);
+      else if (deleteAccount) await jsonCall('POST', '/v1/unregister', {}, token);
+    }
+    setCfg({ token: null, id: null, savedToken: null, savedId: null, verified: null, optedOut: true });
+    device = null; adminKey = ''; needsSignIn = false;
+    return status();
+  }
+  // This account's bio and PCs (service v32). Works while offline too (for Settings).
+  async function account() {
+    const c = cfg(), token = c.token || c.savedToken;
+    if (!token || !(await serviceHas('devices'))) return null;
+    const r = await jsonCall('GET', '/v1/account', undefined, token);
+    if (c.token) noteDevice(r.device);
+    return r;
+  }
+  async function signOutDevice(id) {
+    const c = cfg(), token = c.token || c.savedToken;
+    if (!token) throw new Error('Sign in first.');
+    await jsonCall('POST', '/v1/devices/signout', { id }, token);
+    return account();
+  }
+  async function setBio(bio) {
+    if (!cfg().token) throw new Error('Go online to change your bio.');
+    if (!(await serviceHas('bios'))) throw new Error('The CoreMX service needs an update for bios.');
+    return (await call('POST', '/v1/bio', { bio: String(bio || '').slice(0, 200) })).bio;
+  }
+  // Use this PC for presence and gear sync now ('claim'), or tell the service the rider is using it
+  // ('use': it takes over only from an idle PC). 'use' is sent at most once a minute.
+  let usedAt = 0;
+  async function useDevice(reason = 'use') {
+    if (!cfg().token || cfg().verified === false) return status();
+    if (reason === 'use' && Date.now() - usedAt < 60 * 1000) return status();
+    if (!(await serviceHas('devices'))) return status();
+    if (reason === 'use') usedAt = Date.now();
+    try {
+      const r = await call('POST', '/v1/device/active', { reason });
+      const was = device?.active;
+      noteDevice(r.device);
+      // Just became the active PC: publish this PC's presence and gear now.
+      if (r.device?.active && was === false) { lastSent = ''; report(true).catch(() => {}); syncPaints().catch(() => {}); }
+    } catch {}
     return status();
   }
   function setShare(share) { setCfg({ share: !!share }); lastSent = ''; report(true).catch(() => {}); return status(); }
@@ -1055,7 +1127,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     return result;
   }
 
-  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
+  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signOut, account, signOutDevice, setBio, useDevice, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
     notifications: () => call('GET', '/v1/notifications'),
     shareMod: (to, postId, title) => call('POST', '/v1/modshare', { to, postId, title }),
     readNotification: (id) => call('POST', '/v1/notifications/read', { id }),

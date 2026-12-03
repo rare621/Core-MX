@@ -1822,6 +1822,12 @@ function registerIpc() {
   handle('online:cancelSignIn', () => online.cancelSignIn());
   handle('online:leaderboard', () => online.leaderboard());
   handle('online:disconnect', () => online.disconnect());
+  handle('online:signOut', (opts) => online.signOut({ deleteAccount: !!(opts && opts.deleteAccount === true) }));
+  handle('online:account', () => online.account());
+  handle('online:signOutDevice', (id) => online.signOutDevice(String(id || '').slice(0, 20)));
+  handle('online:setBio', (bio) => online.setBio(String(bio || '')));
+  // The rider is using CoreMX on this PC ('use'), or chose "Use this PC" ('claim').
+  handle('online:useDevice', (reason) => online.useDevice(reason === 'claim' ? 'claim' : 'use'));
   handle('online:share', (on) => online.setShare(on));
   handle('online:servers', async (force = false) => { const result = await online.servers(); const servers = await addKnownServerAddresses(result.servers); return { ...result, servers: await serverPing.measure(servers, undefined, !!force) }; });
   handle('online:friends', async (force = false) => {

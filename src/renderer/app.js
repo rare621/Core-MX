@@ -144,6 +144,7 @@ function renderRail() {
     + `<button class="top-icon ${S.view === 'settings' ? 'active' : ''}" data-view="settings" title="Settings">${icon('settings')}</button>`
     + `<button class="top-icon" data-help title="Help for this page">${icon('info')}</button>`
     + `<button class="top-icon" data-notifications title="Mod notifications">${icon('bell')}${S.notifications.unread ? `<span class="rail-badge">${S.notifications.unread}</span>` : ''}</button>`
+    + (S.live?.status?.service?.offline ? `<button class="top-chip offline" data-go-online title="Online features are paused on this PC. Click to go back online.">${icon('wifi-off')}<span>Offline</span></button>` : '')
     + `<button class="top-avatar" data-view="friends" title="${esc((steam?.name || 'Steam account') + ' — friends, sync & status')}">${steam?.avatarData ? `<img src="${esc(steam.avatarData)}" alt="">` : icon('steam')}</button>`;
 }
 // The white pill behind the current page slides between nav items.
@@ -171,7 +172,7 @@ $('#rail').addEventListener('wheel', (e) => {
   e.preventDefault();
   rail.scrollLeft += e.deltaY;
 }, { passive: false });
-$('#railAccount').addEventListener('click', (e) => { if (e.target.closest('[data-notifications]')) { openNotifications(); return; } const b = e.target.closest('[data-view]'); if (b) go(b.dataset.view); });
+$('#railAccount').addEventListener('click', (e) => { if (e.target.closest('[data-notifications]')) { openNotifications(); return; } if (e.target.closest('[data-go-online]')) { goBackOnline(); return; } const b = e.target.closest('[data-view]'); if (b) go(b.dataset.view); });
 
 function go(view) {
   const previousView = S.view;
@@ -948,17 +949,67 @@ function modal({ title, body, foot = '', size = '', onClose }) {
   return wrap;
 }
 
-function confirmBox(title, html, okLabel = 'Confirm', danger = false) {
+function confirmBox(title, html, okLabel = 'Confirm', danger = false, opts = {}) {
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
       title: esc(title), size: 'sm', body: `<div style="color:var(--text-2)">${html}</div>`,
-      foot: `<button class="btn" data-close>Cancel</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${esc(okLabel)}</button>`,
+      foot: `<button class="btn${opts.cancelFirst ? ' btn-primary' : ''}" data-close>${esc(opts.cancelLabel || 'Cancel')}</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${esc(okLabel)}</button>`,
       onClose: () => { if (!done) resolve(false); },
     });
     $('[data-ok]', m).addEventListener('click', () => { done = true; m.close(); resolve(true); });
+    // The safe answer is the default: Enter picks it.
+    if (opts.cancelFirst) setTimeout(() => $('[data-close]', m.querySelector('.modal-foot') || m)?.focus(), 30);
   });
 }
+
+// ---------- Settings → CoreMX account: your PCs and Sign out (service v32) ----------
+const agoText = (t) => { if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+async function drawCoremxAccount() {
+  const box = $('#coremxAccount');
+  if (!box) return;
+  const st = S.live?.status || await api.invoke('online:status').catch(() => null);
+  const sv = st?.service || {};
+  if (!sv.connected && !sv.offline) {
+    box.innerHTML = `<p>Not signed in on this PC.</p><button class="btn btn-primary" data-coremx-online>${icon('steam')}Sign in with Steam</button>`;
+    return;
+  }
+  const acc = await api.invoke('online:account').catch(() => null);
+  const pcs = acc?.devices || [];
+  const row = (d) => {
+    const name = d.current ? 'This PC' : d.name || (d.older ? 'A PC with an older CoreMX' : 'Another PC');
+    const bits = [d.current && d.name ? d.name : '', d.active ? 'rider sync on' : '', !d.current && d.inGame ? 'in game' : !d.current && d.online ? 'CoreMX open' : !d.current && d.seen ? `last used ${agoText(d.seen)}` : ''].filter(Boolean);
+    return `<div class="srv"><div class="srv-ico">${icon('monitor')}</div><div class="srv-txt"><div class="t">${esc(name)}${d.active ? ' <span class="pc-active">Active</span>' : ''}</div><div class="m">${esc(bits.join(' · '))}</div></div>${d.current ? '' : `<button class="btn btn-sm" data-pc-signout="${esc(d.id)}" data-pc-name="${esc(name)}">Sign out</button>`}</div>`;
+  };
+  box.innerHTML = `${sv.offline ? `<p class="muted">Online features are paused on this PC (Go offline). You're still signed in. <a href="#" data-coremx-online>Go online</a></p>` : ''}
+    ${pcs.length ? `<h4 class="set-sub">Your PCs</h4><p class="muted">Every PC signed in with your Steam account. Only one shares your rider and gear with friends; launching MX Bikes on a PC makes it that one. Nothing is copied between PCs.</p><div class="srv-list">${pcs.map(row).join('')}</div>` : ''}
+    <div class="set-actions"><button class="btn btn-danger" data-coremx-signout>${icon('logout')}Sign out of CoreMX</button></div>
+    <p class="muted">Signs out CoreMX on this PC only. It doesn't sign you out of the Steam app.</p>`;
+}
+async function signOutCoreMX() {
+  const acc = await api.invoke('online:account').catch(() => null);
+  const others = (acc?.devices || []).filter((d) => !d.current).length;
+  const ok = await confirmBox('Sign out of CoreMX', `<p>Sign out of CoreMX on this PC?</p><p>${others ? `Your account, friends list and your other ${others === 1 ? 'PC stay' : `${others} PCs stay`} as they are.` : 'Online features stop on this PC until you sign in again.'}</p><p class="muted">This doesn't sign you out of the Steam app.</p>`, 'Sign out', true);
+  if (!ok) return;
+  let deleteAccount = false;
+  // The last signed-in PC: the account can go too. No is the default.
+  if (acc && !others) deleteAccount = await confirmBox('Also delete your account?', '<p>This is your last signed-in PC. Also delete your CoreMX account and friends list?</p><p class="muted">If you keep it, your friends list is still there next time you sign in.</p>', 'Yes, delete it', true, { cancelLabel: 'No', cancelFirst: true });
+  try {
+    S.live.status = await api.invoke('online:signOut', { deleteAccount });
+    toast(deleteAccount ? 'Signed out. Your CoreMX account was deleted.' : 'Signed out of CoreMX on this PC', 'ok', 4000);
+  } catch (err) { toast(esc(cleanErr(err)), 'err', 7000); }
+  renderRail(); drawCoremxAccount();
+}
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-coremx-signout]')) { e.preventDefault(); signOutCoreMX(); return; }
+  if (e.target.closest('[data-coremx-online]')) { e.preventDefault(); await goBackOnline(); drawCoremxAccount(); return; }
+  const pc = e.target.closest('[data-pc-signout]');
+  if (pc && await confirmBox('Sign out that PC?', `<p>Sign out CoreMX on <b>${esc(pc.dataset.pcName)}</b>? It needs to sign in with Steam again to use CoreMX online.</p>`, 'Sign out', true)) {
+    try { await api.invoke('online:signOutDevice', pc.dataset.pcSignout); toast('That PC is signed out', 'ok', 3000); }
+    catch (err) { toast(esc(cleanErr(err)), 'err', 6000); }
+    drawCoremxAccount();
+  }
+});
 
 // A draft belongs to CoreMX until Apply succeeds. Launching with the saved
 // setup must leave the draft intact so the rider can return to it later.
@@ -3388,6 +3439,7 @@ async function renderSettings(c) {
   if (S.settingsTab === 'plugins') return renderPluginSettings(c);
   if (S.settingsTab === 'credits') return renderCreditsSettings(c);
   if (!S.accounts.shops.length) await refreshAccounts();
+  setTimeout(drawCoremxAccount, 0);
   const env = S.env, s = env.settings;
   const pathRow = (val, ok, which) => `<div class="path-row"><div class="path">${ok ? `<span class="ok">${icon('check')}</span>` : `<span class="bad">${icon('alert')}</span>`}${esc(val || 'Not found')}</div>
     <button class="btn" data-act="pick-${which}">Change…</button>${val ? `<button class="btn btn-icon" data-folder="${which}" title="Open">${icon('folder')}</button>` : ''}</div>`;
@@ -3406,6 +3458,7 @@ async function renderSettings(c) {
       ${env.gameExe ? `<div class="muted mono" style="margin-top:8px">${esc(env.gameExe)}</div>` : `<div class="muted" style="margin-top:8px">No game exe found — Launch will start the game through Steam.</div>`}
       <div style="margin-top:12px"><button class="btn" data-act="redetect">${icon('refresh')}Re-detect both folders</button></div></div>
     <div class="set-card"><h3>Accounts</h3><p>Link the shops you buy mods from, and see the Steam account used for account-locked mods.</p><div data-accounts>${accountCardsHtml()}</div></div>
+    <div class="set-card"><h3>CoreMX account</h3><div id="coremxAccount"><div class="muted">Loading…</div></div></div>
     <div class="set-card"><h3>Installing</h3><p>When the manager is sure where a download belongs, it can install it straight away. Otherwise it asks you to review.</p>
       <label class="toggle"><input type="checkbox" id="autoInstall" ${s.autoInstall ? 'checked' : ''}><span class="sw"></span><span>Install automatically when the destination is certain</span></label></div>
     <div class="set-card"><h3>Pictures</h3><p>Bike files are encrypted, so their pictures come from mxb-mods.com. The app finds one for each bike/track without a picture, in the background. You can change any picture from its details panel.</p>
