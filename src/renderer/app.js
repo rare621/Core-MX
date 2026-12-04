@@ -4325,6 +4325,24 @@ function showMissingTrack({ track, results = [], exact = [], address, server, be
     if (e.target.closest('[data-mt-search]')) { missingModal.close(); if (typeof findTrack === 'function') findTrack(pretty); }
   });
 }
+// CoreMX can't save its own data (main.js storeProblem): usually a full drive. Shown once per problem.
+let saveProblemModal = null;
+function showSaveProblem(p) {
+  if (!p) { if (saveProblemModal) { saveProblemModal.close(); toast('CoreMX can save its settings again', 'ok', 3000); } return; }
+  if (saveProblemModal) return;
+  const where = esc(p.drive || 'C:');
+  saveProblemModal = modal({
+    title: p.full ? `Your ${where} drive is full` : "CoreMX can't save its settings", size: 'sm',
+    body: `<div class="notice warn">${icon('alert')}<div>${p.full
+      ? `There's no space left on <b>${where}</b>, so CoreMX can't save there. Free up some space on it. Until then, changes you make in CoreMX may not be kept after you close it, and installs can fail.`
+      : `CoreMX couldn't write to <b>${esc(p.folder || '')}</b> (${esc(p.code || p.message || 'unknown error')}). Changes you make may not be kept after you close it.`}</div></div>
+      <p class="muted">CoreMX keeps working and saves again by itself once it can. MX Bikes isn't affected.</p>`,
+    foot: '<span class="grow"></span><button class="btn btn-primary" data-close>OK</button>',
+    onClose: () => { saveProblemModal = null; },
+  });
+}
+api.on('app:saveProblem', showSaveProblem);
+api.invoke('app:saveProblem').then((p) => { if (p) showSaveProblem(p); }).catch(() => {});
 // The plugin's missing-track detection paused (game updated) or switched off (it crashed the game).
 api.on('plugin:hook', (info) => {
   const crashed = info.state === 'disabled';

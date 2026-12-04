@@ -4,6 +4,8 @@ const fs = require('fs');
 const fsp = fs.promises;
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
+// The built-in browser's page cache (mxb-mods.com, shops) stays under 256 MB on the drive with CoreMX's data.
+app.commandLine.appendSwitch('disk-cache-size', String(256 * 1024 * 1024));
 const { execFile } = require('child_process');
 
 const { Store } = require('./src/lib/store');
@@ -405,6 +407,20 @@ function insideRootsStrict(p) {
   const n = path.resolve(p).toLowerCase();
   return [modsDir(), disabledDir()].some((r) => n.startsWith(path.resolve(r).toLowerCase() + path.sep));
 }
+let saveProblem = null;
+// A full drive anywhere else in CoreMX (a write in a timer) shows the same notice instead of the
+// "JavaScript error in the main process" box; anything else is reported the way Electron would.
+process.on('uncaughtException', (e) => {
+  if (e && (e.code === 'ENOSPC' || e.code === 'EDQUOT')) { if (!saveProblem) { saveProblem = storeProblem(e); send('app:saveProblem', saveProblem); } return; }
+  console.error(e);
+  try { dialog.showErrorBox('A JavaScript error occurred in the main process', 'Uncaught Exception:\n' + ((e && e.stack) || e)); } catch {}
+});
+function storeProblem(e) {
+  // The drive the failed write was on (e.path), else CoreMX's own data folder's.
+  const dir = e && typeof e.path === 'string' && path.isAbsolute(e.path) ? e.path : app.getPath('userData');
+  const drive = path.parse(dir).root.replace(/[\\/]+$/, '') || dir;
+  return { full: !!e && (e.code === 'ENOSPC' || e.code === 'EDQUOT'), drive, folder: dir, code: (e && e.code) || '', message: String((e && e.message) || e).slice(0, 200) };
+}
 function send(ch, payload) { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, payload); }
 
 function initSettings() {
@@ -757,14 +773,26 @@ function emitJob(j) {
   // Friend gear installed: sync again so the game is told to load it (see online.js noteUnavailable).
   if (j.status === 'done' && j.postId && !j.catalogQueued) { j.catalogQueued = true; setTimeout(() => reportCatalog(), 3000); }
   if (j.friendGear && j.status === 'done' && !j.friendSynced) { j.friendSynced = true; setTimeout(() => online?.syncPaints().catch(() => {}), 1500); }
+  if (['done', 'error'].includes(j.status) && !j.siteFilesCleared) { j.siteFilesCleared = true; setTimeout(clearSiteFiles, 5000); }
   if (j.friendGear && j.status === 'error' && !j.friendSynced) { j.friendSynced = true; friendGear.jobFailed(j.id); online?.refreshGearStatus(); }
   send('jobs:update', jobView(j));
 }
 
+// Downloads and unpacked files wait in a staging folder on the same drive as the mods folder (next to
+// it, never inside it), so an install never needs room on C: when the mods are on another drive, and
+// moving the files in is a rename. Same drive (or none other usable): CoreMX's own data folder.
+const appStaging = () => path.join(app.getPath('userData'), 'staging');
+function stagingRoot() {
+  const mods = path.resolve(modsDir()), parent = path.dirname(mods);
+  const root = (p) => path.parse(path.resolve(p)).root.toLowerCase();
+  if (parent === mods || root(mods) === root(app.getPath('userData'))) return appStaging();
+  const dir = path.join(parent, 'CoreMX staging');
+  try { fs.mkdirSync(dir, { recursive: true }); return dir; } catch { return appStaging(); }
+}
 function newJob(fields) {
   const id = crypto.randomUUID();
-  const stageDir = path.join(app.getPath('userData'), 'staging', id);
-  const j = { id, status: 'queued', received: 0, total: 0, createdAt: Date.now(), stageDir, abort: new AbortController(), ...fields };
+  const stageRoot = stagingRoot(), stageDir = path.join(stageRoot, id);
+  const j = { id, status: 'queued', received: 0, total: 0, createdAt: Date.now(), stageRoot, stageDir, abort: new AbortController(), ...fields };
   jobs.set(id, j);
   emitJob(j);
   return j;
@@ -1173,7 +1201,7 @@ async function uninstallPluginRecord(key) {
 
 function cleanupStage(j) {
   if (j.rollbackRecovery) return;
-  const staging = path.resolve(app.getPath('userData'), 'staging');
+  const staging = path.resolve(j.stageRoot || appStaging());
   const target = path.resolve(j.stageDir);
   if (target.startsWith(staging + path.sep)) j.cleaning = fsp.rm(target, { recursive: true, force: true }).catch(() => {});
   j.files = null;
@@ -1312,9 +1340,18 @@ function signInWindow(id) {
   });
 }
 
+// Sites' own file storage in CoreMX's browser: mega.nz's page keeps a full copy of every file it
+// downloads there and never removes it (hundreds of MB each, on the drive with CoreMX's data, usually
+// C:). The finished download is already CoreMX's own copy, so clear that storage at start and once no
+// download is running. Sign-ins (cookies, local storage) are kept.
+function clearSiteFiles() {
+  if (!ses || [...jobs.values()].some((j) => ['queued', 'browser', 'downloading'].includes(j.status))) return;
+  ses.clearStorageData({ storages: ['filesystem'] }).catch(() => {});
+}
 function setupDownloadsSession() {
   ses = session.fromPartition('persist:mxb');
   ses.setUserAgent(site.UA.replace(' MXBikesManager/1.0', ''));
+  clearSiteFiles();
   ses.on('will-download', (event, item, wc) => {
     const jobId = wc && browserJobs.get(wc.id);
     let j = jobId && jobs.get(jobId);
@@ -1938,6 +1975,7 @@ function registerIpc() {
   handle('online:pluginInstall', () => online.installPlugin());
   handle('online:pluginRemove', () => online.removePlugin());
   handle('plugin:features', () => readPluginFeatures());
+  handle('app:saveProblem', () => saveProblem);
   // Turn the plugin back on after it switched itself off following a crash: it tries again the next
   // time MX Bikes starts (and switches itself off again if it crashes again).
   handle('plugin:enable', async () => {
@@ -2642,8 +2680,19 @@ function routeLink(link) {
   linkInbox.push(link);
 }
 routeLink(deeplink.fromArgv(process.argv));
+// Page caches (Get Mods pictures in CoreMX's window, pages in its built-in browser) are deleted at
+// every start, before anything opens them: nothing installed needs them, and they sit on the drive
+// with CoreMX's data (usually C:), which Electron can't move without moving sign-ins too. Only the
+// first CoreMX does it (a second one just hands over and quits). Cookies and sign-ins are kept.
+function removePageCaches() {
+  const data = app.getPath('userData');
+  for (const dir of ['Cache', 'Code Cache', 'Partitions/mxb/Cache', 'Partitions/mxb/Code Cache'])
+    try { fs.rmSync(path.join(data, dir), { recursive: true, force: true }); } catch {}
+}
+if (process.env.MXB_DEBUG_SHOT) removePageCaches();
 if (!process.env.MXB_DEBUG_SHOT) {
   if (!app.requestSingleInstanceLock()) app.quit();
+  else removePageCaches();
   app.on('second-instance', (_e, argv) => {
     const l = deeplink.fromArgv(argv);
     if (!mainWin || mainWin.isDestroyed()) {
@@ -2666,6 +2715,10 @@ ipcMain.handle('deeplink:ready', () => linkInbox.ready());
 
 app.whenReady().then(async () => {
   store = new Store(path.join(app.getPath('userData'), 'data.json'), { settings: {}, installs: {}, images: {}, favorites: [], servers: [], recentServers: [], friends: [], apps: [] });
+  // CoreMX's own data can't be saved (usually a full drive): say so instead of crashing. It keeps
+  // working from memory and saves again as soon as there's room.
+  store.onError = (e) => { saveProblem = storeProblem(e); send('app:saveProblem', saveProblem); };
+  store.onRecovered = () => { saveProblem = null; send('app:saveProblem', null); };
   thumbs = new Thumbs(path.join(app.getPath('userData'), 'thumbs'), () => Object.values(store.get('images')));
   bikePreviews = new BikePreviewCache(path.join(app.getPath('userData'), 'bike-previews'));
   gearThumbCache = new GearThumbCache(path.join(app.getPath('userData'), 'gear-thumbnails'));
@@ -2682,7 +2735,8 @@ app.whenReady().then(async () => {
   protocol.handle('mxb', handleImage);
   registerIpc();
   // Clear this app's scratch downloads before the window can accept new jobs.
-  await fsp.rm(path.join(app.getPath('userData'), 'staging'), { recursive: true, force: true }).catch(() => {});
+  await fsp.rm(appStaging(), { recursive: true, force: true }).catch(() => {});
+  if (stagingRoot() !== appStaging()) await fsp.rm(stagingRoot(), { recursive: true, force: true }).catch(() => {});
   createWindow();
   watchServerList();
   startModsWatch();
