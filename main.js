@@ -167,7 +167,34 @@ async function onMissingTrackFile(file) {
     mainWin.flashFrame(true);
   }
 }
+// mxbm_features.json (plugin build 8+): which parts of the CoreMX plugin are on in this MX Bikes build,
+// and why one is off: 'update' (the game updated and that part's code moved; it waits for a CoreMX
+// update) or 'crashed' (MX Bikes crashed inside the plugin; off until the rider turns it back on).
+const PLUGIN_PARTS = ['hook', 'looks', 'rebuild'];
+async function readPluginFeatures() {
+  const dir = gameDataDir(); if (!dir) return null;
+  try {
+    const f = JSON.parse(await fsp.readFile(path.join(dir, 'mxbm_features.json'), 'utf8'));
+    const parts = Object.fromEntries(PLUGIN_PARTS.map((k) => [k, ['on', 'update', 'crashed'].includes(f[k]) ? f[k] : 'on']));
+    const off = PLUGIN_PARTS.filter((k) => parts[k] !== 'on');
+    const out = { ...parts, plugin: Number(f.plugin) || 0, game: String(f.game || '').slice(0, 16), at: Number(f.at) || 0,
+      crashed: off.some((k) => parts[k] === 'crashed'), off, pending: !!f.pending };
+    return { ...out, dismissed: store.get('settings').featuresNotice === featuresKey(out) };
+  } catch { return null; }
+}
+const featuresKey = (f) => `${f.game}:${f.plugin}:${PLUGIN_PARTS.map((k) => f[k]).join(',')}`;
+async function onFeaturesFile() {
+  const f = await readPluginFeatures();
+  if (!f) return;
+  send('plugin:features', f);
+  // A pop-up once per game build and plugin state: a game update, a crash, or turned back on.
+  if (!f.off.length || f.dismissed) return;
+  store.update('settings', (s) => ({ ...s, featuresNotice: featuresKey(f) }));
+  send('plugin:featuresNotice', f);
+}
 async function onHookStateFile(file) {
+  // Plugins that report each part (mxbm_features.json) get that pop-up instead.
+  if (fs.existsSync(path.join(path.dirname(file), 'mxbm_features.json'))) return;
   let info; try { info = JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return; }
   if (!['paused', 'disabled'].includes(info.state) || /not running inside MX Bikes/i.test(info.detail || '')) return;
   const key = `${info.state}:${info.build}`;
@@ -183,6 +210,9 @@ function watchPluginFiles() {
   fs.watchFile(missing, { interval: 1000 }, (cur, prev) => { if (cur.mtimeMs && cur.mtimeMs !== prev.mtimeMs) onMissingTrackFile(missing); });
   fs.watchFile(hook, { interval: 3000 }, (cur, prev) => { if (cur.mtimeMs && cur.mtimeMs !== prev.mtimeMs) onHookStateFile(hook); });
   if (fs.existsSync(hook)) onHookStateFile(hook);
+  const features = path.join(dir, 'mxbm_features.json');
+  fs.watchFile(features, { interval: 2000 }, (cur, prev) => { if (cur.mtimeMs && cur.mtimeMs !== prev.mtimeMs) onFeaturesFile(); });
+  // At start-up the window asks for it (plugin:features) and shows the pop-up itself once it's ready.
   writeOverlayKey();
   writeSyncedList();
   const overlay = path.join(dir, 'mxbm_overlay_save.json');
@@ -1904,6 +1934,25 @@ function registerIpc() {
   handle('online:refresh', async () => { await online.refresh(); return online.status(); });
   handle('online:pluginInstall', () => online.installPlugin());
   handle('online:pluginRemove', () => online.removePlugin());
+  handle('plugin:features', () => readPluginFeatures());
+  // Turn the plugin back on after it switched itself off following a crash: it tries again the next
+  // time MX Bikes starts (and switches itself off again if it crashes again).
+  handle('plugin:enable', async () => {
+    const dir = gameDataDir(); if (!dir) throw new Error('MX Bikes user folder not found');
+    await fsp.rm(path.join(dir, 'mxbm_hook_disabled.json'), { force: true });
+    const file = path.join(dir, 'mxbm_features.json');
+    try {
+      const f = JSON.parse(await fsp.readFile(file, 'utf8'));
+      // Shown as waiting for the next game start until the plugin reports again.
+      await fsp.writeFile(file, JSON.stringify({ ...f, hook: 'on', looks: 'on', rebuild: 'on', pending: true, at: Date.now() }));
+    } catch {}
+    store.update('settings', (s) => ({ ...s, featuresNotice: null }));
+    return readPluginFeatures();
+  });
+  handle('plugin:featuresSeen', async () => {
+    const f = await readPluginFeatures();
+    if (f) store.update('settings', (s) => ({ ...s, featuresNotice: featuresKey(f) }));
+  });
   handle('online:connect', (url, name) => online.connect(url, name));
   // Opens Steam's own sign-in page in the browser (only that address) and waits for it.
   handle('online:signIn', () => online.signIn((url) => {

@@ -1,4 +1,4 @@
-/* global S, $, $$, esc, icon, toast, modal, confirmBox, confirmRiderBeforeGame, cleanErr, render, debounce, api, go, haveMod, normName */
+/* global S, $, $$, esc, icon, toast, modal, confirmBox, confirmRiderBeforeGame, cleanErr, render, debounce, api, go, haveMod, normName, pluginFeaturesHtml */
 'use strict';
 // ---------- Online: Servers (join / saved / links), Friends (front end), Ranked (mxb-ranked.com) ----------
 S.onlineTab = 'servers';
@@ -91,11 +91,12 @@ function firewallClass(fw) { return fw?.state === 'blocked' ? 'warn-text' : fw &
 async function renderPluginSettings(c) {
   c.innerHTML = `<div class="view"><div class="main"><div class="toolbar"><h2>Settings</h2>${settingsTabs()}</div><div class="scroller"><div class="settings" id="pluginSettings"><div class="loadmore"><div class="spinner"></div></div></div></div></div></div>`;
   try {
-    const [online, plugins] = await Promise.all([api.invoke('online:status'), api.invoke('plugins:scan').catch(() => [])]);
+    const [online, plugins, features] = await Promise.all([api.invoke('online:status'), api.invoke('plugins:scan').catch(() => []), api.invoke('plugin:features').catch(() => null)]);
     const box = $('#pluginSettings', c); if (!box) return;
     const row = (id, name, text, installed, version, update = false) => `<div class="set-card"><h3>${name}</h3><p>${text}</p><div class="path-row"><span class="${installed ? 'ok' : 'muted'}">${installed ? 'Installed' : 'Not installed'}${version ? ` · ${esc(version)}` : ''}</span><span class="grow"></span>${update || !installed ? `<button class="btn btn-primary" data-plugin-install="${id}">${icon('download')}${update ? 'Update' : 'Install'}</button>` : ''}${installed ? `<button class="btn" data-plugin-remove="${id}">${icon('trash')}Remove</button>` : ''}</div></div>`;
     box.innerHTML = `<p class="muted">Close MX Bikes before installing or removing plugins. Plugins load when the game starts.</p>
       ${row('presence', 'CoreMX presence', 'Reports your track, bike, server, riders and session stage to the manager and your friends.', online.plugin.installed, '', online.plugin.needsUpdate)}
+      ${online.plugin.installed ? pluginFeaturesHtml(features) : ''}
       <p class="muted">The CoreMX plugin also saves server addresses from MX Bikes' Multiplayer list, so live servers and friends get a Join button.</p>
       ${upnpCard(online.upnp)}
       <div class="set-card"><h3>In-game overlay key</h3><p>Opens the CoreMX overlay on track, to change your outfit and bike livery. Changes apply within a second, even while MX Bikes is running.</p>

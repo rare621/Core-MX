@@ -58,6 +58,7 @@ typedef struct { int m_iSession; int m_iSessionState; } RaceSessionData;
 typedef struct { int used, num; char name[100], bike[100], category[100]; } Rider;
 
 static void hookStart(const char *dir);
+static void writeFeatures(int crashed);
 static void hookStop(void);
 static int connectedServer(char *name, size_t ncap, char *addr, size_t acap);
 static int ownRaceNumber(void);
@@ -345,7 +346,7 @@ EXPORT void RaceSession(void *_pData, int _iDataSize) {
  *  - If the game ever crashes inside this DLL, the hook is switched off and stays off until
  *    CoreMX ships a new plugin (HOOK_BUILD changes); the app shows a pop-up for both.
  * Research notes: plugin/MISMATCH_NOTES.md. */
-#define HOOK_BUILD 7
+#define HOOK_BUILD 8
 #define RVA_UI_SLOT  0x566C48u
 #define RVA_SIG      0xAFDF3u
 #define RVA_RETURN   0xAFE1Eu
@@ -481,6 +482,7 @@ static LONG CALLBACK onCrash(EXCEPTION_POINTERS *e) {
   stunUnhook();
   { char o[200]; sprintf(o, "{\"v\":1,\"build\":%d,\"at\":%llu}", HOOK_BUILD, nowMs()); writeSmall("mxbm_hook_disabled.json", o); }
   hookState("disabled", "MX Bikes crashed inside the CoreMX plugin");
+  writeFeatures(1);
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -550,6 +552,7 @@ static DWORD WINAPI hookThread(LPVOID unused) {
   else if (memcmp(base + RVA_SIG2_F, SIG2_F, sizeof SIG2_F) == 0) mxbm_expect_ret2 = base + RVA_RETURN2_F;
   g_buildOk = mxbm_expect_ret || mxbm_expect_ret2;
   if (g_buildOk) stunStart(base);
+  writeFeatures(0);
   if (!mxbm_expect_ret && !mxbm_expect_ret2) {
     hookState("paused", "This MX Bikes build is not recognized; game-version-specific features wait for a CoreMX update");
     return 0;
@@ -854,9 +857,30 @@ static DWORD WINAPI serverListThread(LPVOID unused) {
  * paint +0x110, goggles +0x130, suit +0x170, boots +0x1B0, boots paint +0x1D0, gloves +0x1F0.
  * Vehicle records: RVA 0xF4EE20, stride 0x5B24, own index + 1 at RVA 0xE62710. (Record + 0x5B0C
  * is the pit stand.) The record is not changed: nothing is saved or sent, and the next rebuild
- * shows your own paints again. Checked against this game build by the bytes of RVA 0x4DC50. */
-#define RVA_APPLY_LIVERY 0x4DC50u
+ * shows your own paints again. Checked against this game build by the bytes of RVA 0x4DC50 (0x4DB40 in beta21f). */
 static const unsigned char SIG_APPLY_LIVERY[14] = { 0x4c, 0x8b, 0xdc, 0x55, 0x56, 0x41, 0x54, 0x48, 0x81, 0xec, 0x60, 0x01, 0x00, 0x00 };
+/* Game code that live looks and the own-rider rebuild use, per MX Bikes build. An entry is used only
+ * if all of its fingerprints match (looksBuildOk, ownRebuildOk); the data (records, lists, counts)
+ * is at the same addresses in both builds. */
+typedef struct {
+  unsigned apply, remove, stateTest, buildFull, emptyStr, helmets, boots;           /* functions, "" */
+  unsigned bikePaints, helmetPaints, goggles, suits, gloves, prot, protPaints, bootPaints; /* list loaders */
+  unsigned start, startEnd, startHash, helmetsHash, bootsHash;                      /* start-up loader blocks */
+  unsigned own, ownEnd, ownHash, tyre, tyreEnd, tyreHash;                           /* own setup, tyre lookup */
+} LookCode;
+static const LookCode LOOK_CODE[2] = {
+  { 0x4DC50, 0x4E0D0, 0x6EC21, 0x45020, 0x3333EB, 0x17F80, 0x19DA0,
+    0x17320, 0x18360, 0x189C0, 0x19330, 0x1A770, 0x1C140, 0x1C450, 0x1A110,
+    0xEF6EF, 0xEF913, 0xde7530d6u, 0xb4b4d3f3u, 0x8f351eceu,
+    0x66E80, 0x66F79, 0xcad4fd30u, 0x6EC90, 0x6ECC1, 0x655fa390u },
+  /* beta21f as patched on 27 Nov 2026: code 0x50-0x130 bytes earlier, the "" string 0x40 later. */
+  { 0x4DB40, 0x4DFC0, 0x6EBD1, 0x44F10, 0x33342B, 0x17E50, 0x19C70,
+    0x171F0, 0x18230, 0x18890, 0x19200, 0x1A640, 0x1C010, 0x1C320, 0x19FE0,
+    0xEF60F, 0xEF833, 0xc1b59da2u, 0x39a0af30u, 0x42c90a2eu,
+    0x66E10, 0x66F09, 0x326a7dd0u, 0x6EC40, 0x6EC71, 0x66765a02u },
+};
+static const LookCode *g_lc = 0; /* the entry that matched; set by looksBuildOk */
+static int looksBuildOk(const unsigned char *base);
 typedef void *(*dispatch_t)(int cmd, int id, const char *a, const char *b);
 typedef struct { unsigned count, ptr, stride; } GameList;
 static const GameList L_BIKES = { 0xF48218, 0xF4EDE8, 0x4334 }, L_RIDERS = { 0xF3DC60, 0xF3DC68, 0x1224 },
@@ -959,7 +983,7 @@ static size_t rebuildTest(unsigned char *base, const char *req, int own, char *o
   o[at++] = ']';
   if (want < 0) return at + (size_t)sprintf(o + at, ",\"reason\":\"listed riders\"}");
   if (target < 0) return at + (size_t)sprintf(o + at, ",\"reason\":\"no other rider with that number\"}");
-  if (memcmp(base + 0x4E0D0, SIG_REMOVE_LOOK, sizeof SIG_REMOVE_LOOK) != 0 || memcmp(base + 0x6EC21, SIG_STATE_TEST, sizeof SIG_STATE_TEST) != 0)
+  if (!looksBuildOk(base))
     return at + (size_t)sprintf(o + at, ",\"reason\":\"game build differs\"}");
   testValue(req, "helmet", helmet, sizeof helmet); testValue(req, "helmet_paint", hpaint, sizeof hpaint);
   testValue(req, "boots", boots, sizeof boots); testValue(req, "boots_paint", bpaint, sizeof bpaint);
@@ -989,7 +1013,7 @@ static void runPaintTest(void) {
   at = jstr(o, at, req, sizeof o - 64);
 #define FAIL(msg) do { at += (size_t)sprintf(o + at, ",\"reason\":\"%s\"}", msg); writeSmall("mxbm_test_result.json", o); return; } while (0)
   if (!S.inEvent) FAIL("not in a session");
-  if (memcmp(base + RVA_APPLY_LIVERY, SIG_APPLY_LIVERY, sizeof SIG_APPLY_LIVERY) != 0) FAIL("game build differs");
+  if (!looksBuildOk(base)) FAIL("game build differs");
   if (!srvCopy(base + 0xE62710, &own, 4) || own < 1 || own > 64) FAIL("own vehicle not found");
   rec = base + 0xF4EE20 + (size_t)(own - 1) * 0x5B24;
   testValue(req, "riders", want, sizeof want);
@@ -1102,42 +1126,49 @@ static LookStatus *lookStatus(int num, const char *bike) {
 
 static unsigned fnv(const unsigned char *p, size_t n) { unsigned h = 0x811c9dc5u; while (n--) { h ^= *p++; h *= 0x01000193u; } return h; }
 static int looksBuildOk(const unsigned char *base) {
-  if (g_looksOk < 0)
-    g_looksOk = memcmp(base + RVA_APPLY_LIVERY, SIG_APPLY_LIVERY, sizeof SIG_APPLY_LIVERY) == 0 &&
-                memcmp(base + 0x4E0D0, SIG_REMOVE_LOOK, sizeof SIG_REMOVE_LOOK) == 0 &&
-                memcmp(base + 0x6EC21, SIG_STATE_TEST, sizeof SIG_STATE_TEST) == 0 &&
-                fnv(base + 0xEF6EF, 0xEF913 - 0xEF6EF) == 0xde7530d6u &&   /* start-up loader blocks */
-                fnv(base + 0x17F80, 0x58) == 0xb4b4d3f3u &&                 /* helmets loader */
-                fnv(base + 0x19DA0, 0x58) == 0x8f351eceu;                   /* boots loader */
+  int i;
+  if (g_looksOk < 0) {
+    g_looksOk = 0;
+    for (i = 0; i < (int)(sizeof LOOK_CODE / sizeof LOOK_CODE[0]) && !g_looksOk; i++) {
+      const LookCode *c = &LOOK_CODE[i];
+      if (memcmp(base + c->apply, SIG_APPLY_LIVERY, sizeof SIG_APPLY_LIVERY) == 0 &&
+          memcmp(base + c->remove, SIG_REMOVE_LOOK, sizeof SIG_REMOVE_LOOK) == 0 &&
+          memcmp(base + c->stateTest, SIG_STATE_TEST, sizeof SIG_STATE_TEST) == 0 &&
+          fnv(base + c->start, c->startEnd - c->start) == c->startHash &&    /* start-up loader blocks */
+          fnv(base + c->helmets, 0x58) == c->helmetsHash &&                  /* helmets loader */
+          fnv(base + c->boots, 0x58) == c->bootsHash &&                      /* boots loader */
+          base[c->emptyStr] == 0) { g_lc = c; g_looksOk = 1; }
+    }
+  }
   return g_looksOk;
 }
 
 /* One start-up block: the caller zeroes two counts and the list pointer, then runs the loader
- * for the game folder ("" at RVA 0x3333EB) and, if set, the mods folder (string at RVA 0xE54B44). */
+ * for the game folder ("" at RVA 0x3333EB, 0x33342B in beta21f) and, if set, the mods folder (string at RVA 0xE54B44). */
 typedef void (*loader_t)(const char *root);
 static void reloadList(unsigned char *base, unsigned loader, unsigned c1, unsigned c2, unsigned ptr) {
   *(int *)(base + c1) = 0; *(int *)(base + c2) = 0; *(void **)(base + ptr) = 0;
-  ((loader_t)(void *)(base + loader))((const char *)(base + 0x3333EB));
+  ((loader_t)(void *)(base + loader))((const char *)(base + g_lc->emptyStr));
   if (base[0xE54B44]) ((loader_t)(void *)(base + loader))((const char *)(base + 0xE54B44));
 }
 static void reloadLists(unsigned char *base, const char *kinds) {
-  if (strstr(kinds, "bikepaints")) reloadList(base, 0x17320, 0x109DE88, 0xF3DC40, 0xF4EDF8);
-  if (strstr(kinds, "helmets")) ((void (*)(void))(void *)(base + 0x17F80))();       /* resets its own list */
+  if (strstr(kinds, "bikepaints")) reloadList(base, g_lc->bikePaints, 0x109DE88, 0xF3DC40, 0xF4EDF8);
+  if (strstr(kinds, "helmets")) ((void (*)(void))(void *)(base + g_lc->helmets))();       /* resets its own list */
   if (strstr(kinds, "helmets") || strstr(kinds, "helmetpaints")) {
-    reloadList(base, 0x18360, 0xF48620, 0xF3DB64, 0x109E090);                        /* helmet paints */
-    reloadList(base, 0x189C0, 0x10A30F4, 0xF4EDDC, 0xF3DC28);                        /* goggles */
+    reloadList(base, g_lc->helmetPaints, 0xF48620, 0xF3DB64, 0x109E090);                        /* helmet paints */
+    reloadList(base, g_lc->goggles, 0x10A30F4, 0xF4EDDC, 0xF3DC28);                        /* goggles */
   }
   if (strstr(kinds, "riderpaints")) {
-    reloadList(base, 0x19330, 0xF3DB50, 0x109DEA8, 0xF3DC90);                        /* suits */
-    reloadList(base, 0x1A770, 0xF3DC58, 0xF432B4, 0xF48208);                         /* gloves */
+    reloadList(base, g_lc->suits, 0xF3DB50, 0x109DEA8, 0xF3DC90);                        /* suits */
+    reloadList(base, g_lc->gloves, 0xF3DC58, 0xF432B4, 0xF48208);                         /* gloves */
   }
   /* ("boots" does not occur inside "bootpaints", "helmets" inside "helmetpaints", nor "protections"
    * inside "protectionpaints".) */
-  if (strstr(kinds, "protections")) reloadList(base, 0x1C140, 0x106BB28, 0x109DEB0, 0xF432A8);
-  if (strstr(kinds, "protections") || strstr(kinds, "protectionpaints")) reloadList(base, 0x1C450, 0xF432C0, 0xF48608, 0xF4EDD0);
-  if (strstr(kinds, "boots")) ((void (*)(void))(void *)(base + 0x19DA0))();         /* resets its own list */
+  if (strstr(kinds, "protections")) reloadList(base, g_lc->prot, 0x106BB28, 0x109DEB0, 0xF432A8);
+  if (strstr(kinds, "protections") || strstr(kinds, "protectionpaints")) reloadList(base, g_lc->protPaints, 0xF432C0, 0xF48608, 0xF4EDD0);
+  if (strstr(kinds, "boots")) ((void (*)(void))(void *)(base + g_lc->boots))();         /* resets its own list */
   if (strstr(kinds, "boots") || strstr(kinds, "bootpaints"))
-    reloadList(base, 0x1A110, 0xF48660, 0xF4EDE0, 0xF432A0);                         /* boots paints */
+    reloadList(base, g_lc->bootPaints, 0xF48660, 0xF4EDE0, 0xF432A0);                         /* boots paints */
 }
 
 /* Paint path for `name` of model `owner` (or 0). */
@@ -2059,9 +2090,34 @@ EXPORT void Draw(int _iState, int *_piNumQuads, void **_ppQuad, int *_piNumStrin
 static const unsigned char SIG_BUILD_FULL[16] = { 0x48, 0x89, 0x5c, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
 static int ownRebuildOk(const unsigned char *base) {
   static int ok = -1;
-  if (ok < 0) ok = looksBuildOk(base) && memcmp(base + 0x45020, SIG_BUILD_FULL, sizeof SIG_BUILD_FULL) == 0 &&
-                   fnv(base + 0x66E80, 0x66F79 - 0x66E80) == 0xcad4fd30u && fnv(base + 0x6EC90, 0x6ECC1 - 0x6EC90) == 0x655fa390u;
+  if (ok < 0) ok = looksBuildOk(base) && memcmp(base + g_lc->buildFull, SIG_BUILD_FULL, sizeof SIG_BUILD_FULL) == 0 &&
+                   fnv(base + g_lc->own, g_lc->ownEnd - g_lc->own) == g_lc->ownHash && fnv(base + g_lc->tyre, g_lc->tyreEnd - g_lc->tyre) == g_lc->tyreHash;
   return ok;
+}
+
+/* mxbm_features.json: which parts of the plugin are on, for the CoreMX app. Each part checks the
+ * game's code before it runs; after a game update a part whose code moved stays off ("update")
+ * until CoreMX ships a plugin for that build, and after a crash inside the plugin every part is off
+ * ("crashed") until the rider turns it back on in CoreMX (which removes mxbm_hook_disabled.json).
+ *   hook    - Missing Track window, server addresses, Host World address (the UI hook)
+ *   looks   - other CoreMX riders' gear live in your game, and the overlay's Riders tab
+ *   rebuild - your own rider rebuilt after an outfit change in the overlay
+ * game: a fingerprint of this MX Bikes build, so the app asks once per game version. */
+static void writeFeatures(int crashed) {
+  static char game[20] = "";
+  const unsigned char *base = (const unsigned char *)GetModuleHandleA(NULL);
+  char o[400];
+  const char *hook, *looks, *rebuild;
+  if (!game[0] && base) sprintf(game, "%08x", fnv(base + 0x1000, 0x10000));
+  if (crashed) hook = looks = rebuild = "crashed";
+  else {
+    hook = g_buildOk ? "on" : "update";
+    looks = g_buildOk && looksBuildOk(base) ? "on" : "update";
+    rebuild = g_buildOk && ownRebuildOk(base) ? "on" : "update";
+  }
+  sprintf(o, "{\"v\":1,\"plugin\":%d,\"game\":\"%s\",\"at\":%llu,\"hook\":\"%s\",\"looks\":\"%s\",\"rebuild\":\"%s\"}",
+          HOOK_BUILD, game, nowMs(), hook, looks, rebuild);
+  writeSmall("mxbm_features.json", o);
 }
 
 /* Runs on the game's main thread, from the UI stub. */
@@ -2094,8 +2150,8 @@ void mxbm_run_pending(void) {
         const char *R = (const char *)r;
         sprintf(num, "%d", *(const int *)(r + 0x0C));
         g_gameCallThread = GetCurrentThreadId();
-        ((int (*)(unsigned char *))(void *)(base + 0x4E0D0))(r + 0x274);
-        ((build_full_t)(void *)(base + 0x45020))(r + 0x274, bikeIndex, tyreIndex, R + 0x90, R + 0xB0, R + 0xD0, R + 0xF0, R + 0x110, R + 0x130,
+        ((int (*)(unsigned char *))(void *)(base + g_lc->remove))(r + 0x274);
+        ((build_full_t)(void *)(base + g_lc->buildFull))(r + 0x274, bikeIndex, tyreIndex, R + 0x90, R + 0xB0, R + 0xD0, R + 0xF0, R + 0x110, R + 0x130,
                                                  R + 0x150, R + 0x170, R + 0x190, R + 0x1B0, R + 0x1D0, R + 0x1F0, R + 0x210, R + 0x230, R + 0x250,
                                                  num, R + 0x10, 0);
         g_gameCallThread = 0;
@@ -2135,7 +2191,7 @@ static void hookStart(const char *dir) {
   HMODULE self = 0;
   copy(g_dir, dir, sizeof g_dir);
   serverListStart(); /* reads only, so it runs even when the hook is switched off */
-  if (disabledForThisBuild()) { hookState("disabled", "Switched off after MX Bikes crashed inside the plugin"); return; }
+  if (disabledForThisBuild()) { hookState("disabled", "Switched off after MX Bikes crashed inside the plugin"); writeFeatures(1); return; }
   if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(void *)hookStart, &self)) {
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((unsigned char *)self + ((IMAGE_DOS_HEADER *)self)->e_lfanew);
     g_selfBase = (unsigned char *)self; g_selfSize = nt->OptionalHeader.SizeOfImage;

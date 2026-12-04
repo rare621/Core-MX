@@ -110,6 +110,62 @@ function openMissingGear() {
   });
 }
 
+// ---------- CoreMX plugin parts switched off (mxbm_features.json, plugin build 8+) ----------
+// Each part checks MX Bikes' code before it runs. After a game update a part whose code moved stays
+// off until a CoreMX update; after a crash inside the plugin every part is off until you turn it back on.
+const PLUGIN_PART_TEXT = {
+  hook: ['Missing-track pop-up and server addresses', 'Join buttons may need an address until it\'s back.'],
+  looks: ['Other CoreMX riders\' gear live in your game', 'Gear CoreMX installs while MX Bikes is open shows after a game restart, and the overlay\'s Riders tab stays empty.'],
+  rebuild: ['Your rider updating right after an overlay outfit change', 'Outfit changes from the overlay show after you return to the pits or restart.'],
+};
+S.pluginFeatures = null;
+if (typeof window !== 'undefined') {
+  api.invoke('plugin:features').then((f) => {
+    S.pluginFeatures = f;
+    // Switched off since CoreMX last showed it (a game update or a crash while CoreMX was closed).
+    if (f && f.off.length && !f.dismissed) { pluginFeaturesPopup(f); api.invoke('plugin:featuresSeen').catch(() => {}); }
+  }).catch(() => {});
+  api.on('plugin:features', (f) => { S.pluginFeatures = f; if (S.view === 'friends') renderFriends($('#content')); });
+  api.on('plugin:featuresNotice', (f) => { S.pluginFeatures = f; pluginFeaturesPopup(f); });
+}
+function pluginPartsList(f) {
+  return `<ul class="plugin-parts">${f.off.map((k) => `<li><b>${esc(PLUGIN_PART_TEXT[k][0])}</b>: off${f[k] === 'crashed' ? ' after a crash' : ' (game updated)'}. <span class="muted">${esc(PLUGIN_PART_TEXT[k][1])}</span></li>`).join('')}</ul>`;
+}
+function pluginFeaturesLine(f) {
+  if (!f || !f.off.length) return '';
+  if (f.pending) return 'Turned back on. It starts the next time you open MX Bikes.';
+  return f.crashed ? 'MX Bikes crashed inside the CoreMX plugin, so it switched itself off to keep the game stable.'
+    : 'MX Bikes updated, and some CoreMX plugin parts don\'t recognise the new game code yet. They switched themselves off; nothing in the game was changed. A CoreMX update brings them back.';
+}
+// The Friends tab and Settings > Plugins: what's off, with Enable after a crash.
+function pluginFeaturesHtml(f, compact = false) {
+  if (!f || !f.off.length || f.pending) return '';
+  const enable = f.crashed ? `<button class="btn btn-sm btn-primary" data-plugin-enable>${icon('check')}Enable</button>` : '';
+  if (compact) return `<div class="fr-banner tip">${icon('alert')}<div><b>${f.crashed ? 'CoreMX plugin switched off after a crash.' : 'MX Bikes updated: live friends\' gear is off.'}</b> ${f.crashed ? 'Friends\' gear and the overlay\'s Riders tab are off until you turn it back on.' : 'Gear installed while the game is open shows after a restart. A CoreMX update brings it back.'}</div>${enable || `<button class="btn btn-sm" data-plugin-why>Why</button>`}</div>`;
+  return `<div class="notice ${f.crashed ? 'warn' : 'info'}">${icon(f.crashed ? 'alert' : 'info')}<div>${esc(pluginFeaturesLine(f))}${pluginPartsList(f)}</div>${enable}</div>`;
+}
+function pluginFeaturesPopup(f) {
+  if (!f || !f.off.length || $('#pluginFeaturesPopup')) return;
+  const m = modal({
+    title: f.crashed ? 'CoreMX plugin switched itself off' : 'MX Bikes updated: plugin parts switched off', size: 'sm',
+    body: `<div id="pluginFeaturesPopup"><p>${esc(pluginFeaturesLine(f))}</p>${pluginPartsList(f)}${f.crashed ? '<p class="muted">Turn it back on to try again: it starts the next time you open MX Bikes, and switches itself off again if the game crashes in it again.</p>' : ''}</div>`,
+    foot: f.crashed ? '<span class="grow"></span><button class="btn" data-close>Not now</button><button class="btn btn-primary" data-plugin-enable>Enable</button>' : '<span class="grow"></span><button class="btn btn-primary" data-close>OK</button>',
+  });
+  m.addEventListener('click', (e) => { if (e.target.closest('[data-plugin-enable]')) m.close(); });
+}
+async function enablePlugin() {
+  try {
+    S.pluginFeatures = await api.invoke('plugin:enable');
+    toast('CoreMX plugin turned back on. It starts the next time you open MX Bikes.', 'ok', 4000);
+  } catch (err) { toast(esc(cleanErr(err)), 'err', 6000); }
+  if (S.view === 'friends') renderFriends($('#content'));
+  if (S.view === 'settings' && S.settingsTab === 'plugins') renderSettings($('#content'));
+}
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-plugin-enable]')) { e.preventDefault(); enablePlugin(); return; }
+  if (e.target.closest('[data-plugin-why]')) { e.preventDefault(); const f = S.pluginFeatures; if (f) { const m = modal({ title: 'CoreMX plugin parts switched off', size: 'sm', body: `<p>${esc(pluginFeaturesLine(f))}</p>${pluginPartsList(f)}`, foot: '<span class="grow"></span><button class="btn btn-primary" data-close>OK</button>' }); void m; } }
+});
+
 // ---------- Two PCs on one Steam account (service v32) ----------
 // Only one PC publishes presence and gear. A paused PC shows a line at the top; when both PCs are in use
 // the rider is asked once per start of CoreMX whether to use this one.
@@ -656,6 +712,7 @@ async function renderFriends(c) {
   const alert = setupAlertHtml(st);
   const pluginTip = alert ? '' : st && st.plugin.available && (!st.plugin.installed || st.plugin.needsUpdate)
     ? `<div class="fr-banner tip">${icon('info')}<div>${st.plugin.needsUpdate ? 'Close MX Bikes and update the game plugin to report server sessions.' : 'Install the game plugin so friends can see which server you\'re on.'}</div><button class="btn btn-sm" data-act="live-plugin-install">${st.plugin.needsUpdate ? 'Update plugin' : 'Install'}</button></div>` : '';
+  const featuresTip = st?.plugin?.installed ? pluginFeaturesHtml(S.pluginFeatures, true) : '';
   const missing = connected ? (ps?.needsYou || []).length : 0;
   const missingTip = (missing ? `<div class="fr-banner tip">${icon('alert')}<div><b>${missing} item${missing === 1 ? '' : 's'} of other riders' gear</b> CoreMX couldn't find by itself.</div><button class="btn btn-sm btn-primary" data-missing-open-all>Missing gear</button></div>` : '') + (connected ? unlinkedTipHtml(ps) : '');
   if (connected && c.id === 'content') noteUnlinked(ps);
@@ -697,8 +754,8 @@ async function renderFriends(c) {
     <div class="toolbar"><h2>Friends</h2>${c.id === 'content' ? `<div class="seg-tabs"><button class="${tab === 'friends' ? 'active' : ''}" data-friends-tab="friends">${icon('users')}Friends</button><button class="${tab === 'board' ? 'active' : ''}" data-friends-tab="board">${icon('clock')}Leaderboard</button><button class="${tab === 'sync' ? 'active' : ''}" data-friends-tab="sync">${icon('settings')}Sync settings</button></div>` : ''}<div class="grow"></div>
       ${connected ? `<button class="btn btn-icon" data-act="live-friends-refresh" title="Refresh">${icon('refresh')}</button>` : ''}
       ${c.id === 'content' ? '' : `<button class="btn btn-primary" data-act="friends-add">${icon('user')}Add friends</button>`}</div>
-    <div class="scroller">${tab === 'board' ? `<div class="fr-page">${alert}${banner}<div id="lapBoard"><div class="loadmore"><div class="spinner"></div></div></div></div></div></div></div>` : tab === 'sync' ? `<div class="fr-page">${alert}${banner}${pluginTip}${missingTip}${friendSyncTabHtml(st)}<div class="friends-sync-overlay" id="friendsSyncOverlay">${friendProgressHtml()}</div></div></div></div></div>` : `<div class="fr-page fr-layout">
-      <aside class="fr-side">${alert}${meCard}${banner}${pluginTip}${missingTip}${S.view === 'friends' && c.id !== 'content' ? friendSettingsHtml(st) : ''}</aside>
+    <div class="scroller">${tab === 'board' ? `<div class="fr-page">${alert}${banner}<div id="lapBoard"><div class="loadmore"><div class="spinner"></div></div></div></div></div></div></div>` : tab === 'sync' ? `<div class="fr-page">${alert}${banner}${pluginTip}${featuresTip}${missingTip}${friendSyncTabHtml(st)}<div class="friends-sync-overlay" id="friendsSyncOverlay">${friendProgressHtml()}</div></div></div></div></div>` : `<div class="fr-page fr-layout">
+      <aside class="fr-side">${alert}${meCard}${banner}${pluginTip}${featuresTip}${missingTip}${S.view === 'friends' && c.id !== 'content' ? friendSettingsHtml(st) : ''}</aside>
       <section class="fr-main"><div class="friends-sync-overlay" id="friendsSyncOverlay">${friendProgressHtml()}</div>
       ${S.live.friendsErr && connected ? `<div class="notice danger">${icon('alert')}<div>${esc(S.live.friendsErr)}</div></div>` : ''}
       ${S.friends.length

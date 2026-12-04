@@ -352,7 +352,30 @@ function readNode(b, cands, vs, vc, rawIdx, iend, rawTris, name, materials, node
   } else {
     for (let t = 0; t < rawIdx.length; t += 3) if (!drop(rawIdx[t], rawIdx[t + 1], rawIdx[t + 2])) indices.push(rawIdx[t], rawIdx[t + 1], rawIdx[t + 2]);
   }
-  return { name, positions, uvs, normals, indices: Uint32Array.from(indices), submeshes, materials };
+  return { name, positions, uvs, normals, indices: Uint32Array.from(indices), submeshes, materials, sceneAt: iend };
+}
+
+// The scene's group transforms after a node (each object's matrix with its parents', root excluded),
+// for nodes whose parts couldn't be split: see parse().
+function sceneGroupChains(b, sceneAt) {
+  const chains = sceneParents(b, sceneAt, [{ blockOff: Math.min(b.length - 1, sceneAt + 4096) }]);
+  const seen = new Set(), out = [];
+  for (const chain of chains.values()) {
+    if (!chain.length) continue;
+    const key = chain.map((m) => m.map((v) => v.toFixed(4)).join(',')).join('|');
+    if (!seen.has(key)) { seen.add(key); out.push(chain); }
+  }
+  return out.slice(0, 16);
+}
+function transformedNode(node, chain) {
+  const positions = new Float32Array(node.positions.length), normals = new Float32Array(node.normals.length);
+  for (let i = 0; i < node.positions.length; i += 3) {
+    let p = [node.positions[i], node.positions[i + 1], node.positions[i + 2]];
+    let n = [node.normals[i], node.normals[i + 1], node.normals[i + 2]];
+    for (const m of chain) { p = matPoint(m, p); n = matDir(m, n); }
+    positions.set(p, i); normals.set(n, i);
+  }
+  return { ...node, positions, normals };
 }
 
 // Keep the highest-detail LOD of each part (level0 = untagged name; `b`/`c` mark lower LODs).
@@ -433,6 +456,21 @@ function parse(b, opts = {}) {
       if (opts.fitBounds && score(selected) > 0.0001) {
         const candidate = level0Only(helmetSpecs.map((args) => readNode(...args.slice(0, -1), false)));
         if (score(candidate) + 0.0001 < score(selected)) selected = candidate;
+      }
+      // Parts this reader couldn't split (no submeshes) are still in their own space. A flattened
+      // export can keep the turn that stands the helmet up in a group object (helmet -> All.001 ->
+      // shell, goggles, face): try each scene group's transform on such a node, and keep one only
+      // when the file's own bounds clearly confirm it (e.g. 2021 Alpinestars SM10 lay on its side).
+      if (opts.helmet && score(selected) > 0.01 && selected.some((nd) => !nd.submeshes.length)) {
+        const base = selected;
+        let best = score(base);
+        for (const node of base.filter((nd) => !nd.submeshes.length)) {
+          for (const chain of sceneGroupChains(b, node.sceneAt)) {
+            const candidate = base.map((nd) => (nd === node ? transformedNode(nd, chain) : nd));
+            const s = score(candidate);
+            if (s < best * 0.5 && s < 0.05) { best = s; selected = candidate; }
+          }
+        }
       }
     }
   }

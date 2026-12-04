@@ -668,6 +668,14 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     await fsp.mkdir(path.dirname(dst), { recursive: true });
     await fsp.copyFile(src, dst);
     await ensureOverlayFont().catch(() => {});
+    // What the old plugin reported switched off (a game update, a crash) was about the old plugin:
+    // the new one reports again when the game starts, so drop the notice until then.
+    const features = userDir() ? path.join(userDir(), 'mxbm_features.json') : null;
+    try {
+      const f = JSON.parse(await fsp.readFile(features, 'utf8'));
+      if (['hook', 'looks', 'rebuild'].some((k) => f[k] && f[k] !== 'on'))
+        await fsp.writeFile(features, JSON.stringify({ ...f, hook: 'on', looks: 'on', rebuild: 'on', pending: true, at: Date.now() }));
+    } catch {}
     return status();
   }
   // The overlay draws text with the game's own font, registered by the plugin from

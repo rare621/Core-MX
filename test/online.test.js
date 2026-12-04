@@ -97,6 +97,25 @@ test('an app upgrade detects an old installed plugin and refreshes it only with 
   assert.equal(await fs.readFile(installed, 'utf8'), 'previous plugin');
 });
 
+test('a new plugin drops the old plugin\'s switched-off notice until the game reports again', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mxb-plugin-features-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const bundled = path.join(root, 'app', 'plugin', online.PLUGIN), installed = path.join(root, 'game', 'plugins', online.PLUGIN);
+  const user = path.join(root, 'user'), features = path.join(user, 'mxbm_features.json');
+  await fs.mkdir(path.dirname(bundled), { recursive: true }); await fs.mkdir(path.dirname(installed), { recursive: true }); await fs.mkdir(user);
+  await fs.writeFile(bundled, 'updated plugin'); await fs.writeFile(installed, 'previous plugin');
+  await fs.writeFile(features, JSON.stringify({ v: 1, plugin: 8, game: 'abc', hook: 'on', looks: 'update', rebuild: 'crashed' }));
+  const f = fixture({ appDir: path.join(root, 'app'), installDir: () => path.join(root, 'game'), userDir: () => user, isGameRunning: async () => false });
+  await f.client.installPlugin();
+  const after = JSON.parse(await fs.readFile(features, 'utf8'));
+  assert.deepEqual([after.hook, after.looks, after.rebuild, after.pending, after.game], ['on', 'on', 'on', true, 'abc']);
+  // A report with everything on is left alone.
+  await fs.writeFile(features, JSON.stringify({ v: 1, hook: 'on', looks: 'on', rebuild: 'on' }));
+  await fs.writeFile(installed, 'previous plugin');
+  await f.client.installPlugin();
+  assert.equal(JSON.parse(await fs.readFile(features, 'utf8')).pending, undefined);
+});
+
 test('plugin server events replace game-only presence immediately and closing the game clears them', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mxb-session-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
