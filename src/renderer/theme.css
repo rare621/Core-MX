@@ -549,6 +549,15 @@ select option { background: var(--solid-2); color: var(--text); }
 .sr-txt small { font-size: 12px; color: var(--muted); }
 .sr-txt .sr-warn { color: var(--warn); }
 .sr-via { flex: none; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--text-2); }
+/* Join window: getting gear before you join */
+.jg-row { cursor: default; }
+.jg-ico { flex: none; width: 22px; display: grid; place-items: center; color: var(--muted); }
+.jg-ico .spinner { width: 16px; height: 16px; }
+.jg-ok .jg-ico { color: var(--ok); }
+.jg-warn .jg-ico, .jg-warn .sr-txt small { color: var(--warn); }
+.jg-err .jg-ico { color: var(--danger); }
+.jg-bar { display: block; height: 4px; margin-top: 5px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.jg-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .4s; }
 .sr-progress { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 
 /* Missing track pop-up */

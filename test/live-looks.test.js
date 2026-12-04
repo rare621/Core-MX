@@ -62,3 +62,16 @@ test('a paint for paid boots is not looked for or shown as its own problem: the 
   const lines = looksText([{ id: 'r', num: 917, bikeId: 'b', equipped: [] }], [], 1, { r: report }).trim().split('\n').filter((l) => l.startsWith('wait'));
   assert.deepEqual(lines, ['wait\t917\tb\tpaid\tA_Boots', 'wait\t917\tb\tnomatch\tOPOlitPROpub']);
 });
+
+test('the overlay says live what CoreMX is doing with an item: downloading, needs your browser, needs a choice', () => {
+  const report = { items: [
+    { slot: 'helmet', value: 'Big', state: 'page' },
+    { slot: 'boots', value: 'Boots', state: 'page' },
+    { slot: 'protection', value: 'Prot', state: 'linkfailed', error: 'This download only works in a browser.' },
+    { slot: 'suitPaint', value: 'Kit', state: 'page' },
+    { slot: 'gogglesPaint', value: 'Gog', state: 'nolink' },
+  ], unavailable: [] };
+  const now = { Big: { state: 'installing', jobState: 'downloading', progress: 0.47 }, Boots: { state: 'installing', jobState: 'browser' }, Kit: { state: 'installing', jobState: 'review' } };
+  const lines = looksText([{ id: 'r', num: 2, bikeId: 'b', equipped: [] }], [], 1, { r: report }, (slot, name) => now[name] || null).trim().split('\n').filter((l) => l.startsWith('wait'));
+  assert.deepEqual(lines, ['wait\t2\tb\tdownloading\tBig 40%', 'wait\t2\tb\tbrowser\tBoots', 'wait\t2\tb\tbrowser\tProt', 'wait\t2\tb\treview\tKit', 'wait\t2\tb\tnolink\tGog']);
+});

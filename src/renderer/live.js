@@ -546,37 +546,131 @@ async function joinLiveServer(s) {
     body: `<p class="muted" style="margin-top:0">${want.length === 1 ? 'A rider' : `${want.length} riders`} on this server use${want.length === 1 ? 's' : ''} CoreMX. Download their gear so you see their bikes and outfits in game? CoreMX installs each item from the MXB Mods download it came from, and checks it is the exact same file. Your own outfit stays as it is.</p><div class="sr-list">${want.map(row).join('')}</div><div class="sr-progress muted" hidden></div>`,
     foot: `<button class="btn" data-sr-skip>Join without gear</button><span class="grow"></span><button class="btn btn-primary" data-sr-go>${icon('download')}Download & join</button>`,
   });
-  let joinNow = false;
-  $('[data-sr-skip]', m).addEventListener('click', () => { joinNow = true; m.close(); join(); });
+  let joinNow = false, closedByUs = false;
+  m.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) joinNow = true; });
+  $('[data-sr-skip]', m).addEventListener('click', () => {
+    const waiting = m.dataset.waiting === '1';
+    joinNow = true; closedByUs = true; m.close(); join();
+    if (waiting) toast('Joining now. The rest of the gear keeps installing in the background; the CoreMX overlay in game shows what is still coming.', 'info', 7000);
+  });
   $('[data-sr-go]', m).addEventListener('click', async (e) => {
     const ids = $$('[data-sr]', m).filter((c) => c.checked).map((c) => want[Number(c.dataset.sr)].id);
-    if (!ids.length) { m.close(); return join(); }
-    e.target.disabled = true;
-    // The other button joins right away while CoreMX checks the riders' gear.
-    const skip = $('[data-sr-skip]', m); skip.textContent = 'Join now';
+    if (!ids.length) { closedByUs = true; m.close(); return join(); }
+    const goBtn = e.target.closest('[data-sr-go]'); goBtn.disabled = true; goBtn.innerHTML = '<div class="spinner"></div>Waiting for gear…';
+    // The other button joins right away; the gear keeps installing in the background.
+    const skip = $('[data-sr-skip]', m);
+    skip.textContent = 'Skip, join now'; skip.title = 'Join now. The gear keeps installing in the background.';
+    m.dataset.waiting = '1';
+    $('.modal-head h3', m).textContent = 'Getting gear before you join';
+    $('.modal-body > p', m).textContent = 'CoreMX joins by itself once every item is installed, so their bikes and outfits are there when you load in.';
+    const list = $('.sr-list', m);
     const p = $('.sr-progress', m); p.hidden = false; p.innerHTML = '<div class="spinner"></div> Checking gear…';
-    let got = 0, failed = 0, pending = 0, unlinked = 0;
-    const started = Date.now();
-    try {
-      for (;;) {
-        const results = await api.invoke('online:syncServerRiders', s.name, ids, { id: s.id, address: s.address });
-        if (joinNow) return;
-        got += results.reduce((n, r) => n + count(r, ['downloaded', 'page']), 0);
-        failed = results.reduce((n, r) => n + count(r, ['failed', 'linkfailed']), 0);
-        unlinked = results.reduce((n, r) => n + count(r, ['nolink', 'outdated']), 0);
-        const waiting = results.filter((r) => count(r, UPLOADING));
-        pending = waiting.reduce((n, r) => n + count(r, UPLOADING), 0);
-        if (!pending || Date.now() - started > 90 * 1000) break;
-        p.innerHTML = `<div class="spinner"></div> Waiting for ${waiting.map((r) => esc(r.name)).join(', ')}'s CoreMX to upload ${plural(pending, 'file')}…${got ? ` · ${got} downloaded` : ''}`;
-        await new Promise((resolve) => setTimeout(resolve, 4000));
-        if (joinNow) return;
-      }
-      const notes = [failed ? `${failed} couldn't be installed` : '', unlinked ? `${unlinked} not on MXB Mods as their exact file` : ''].filter(Boolean);
-      toast(`${got ? `Installing ${plural(got, 'item')} from MXB Mods (see Downloads)` : 'Nothing to install'}${notes.length ? ` · ${notes.join(' · ')}` : ''}`, failed ? 'info' : 'ok', 5000);
-    } catch (err) { toast(esc(cleanErr(err)), 'err', 6000); }
+    let results;
+    try { results = await api.invoke('online:syncServerRiders', s.name, ids, { id: s.id, address: s.address }); }
+    catch (err) { if (!joinNow) { toast(esc(cleanErr(err)), 'err', 6000); closedByUs = true; m.close(); join(); } return; }
     if (joinNow) return;
-    m.close(); join();
+    const rows = joinGearRows(results);
+    if (!rows.some((r) => r.track)) {
+      const got = rows.filter((r) => r.cls === 'ok').length;
+      toast(got ? `Got ${plural(got, 'item')}` : 'Nothing to install from MXB Mods', 'ok', 4000);
+      closedByUs = true; m.close(); return join();
+    }
+    let sig = '';
+    const draw = () => {
+      const s2 = JSON.stringify(rows.map((r) => [r.text, r.cls, r.need, r.pct]));
+      if (s2 === sig) return; sig = s2;
+      list.innerHTML = rows.map((r, i) => `<div class="sr-row jg-row${r.cls ? ' jg-' + r.cls : ''}"><span class="jg-ico">${r.pending ? '<div class="spinner"></div>' : icon(r.cls === 'ok' ? 'check' : r.cls === 'err' ? 'x' : 'info')}</span>
+        <span class="sr-txt"><b>${esc(r.label)}</b><small>${r.rider ? esc(r.rider) + ' · ' : ''}${esc(r.text)}</small>${r.pct != null ? `<span class="jg-bar"><i style="width:${r.pct}%"></i></span>` : ''}</span>
+        ${r.need === 'browser' ? `<button class="btn btn-sm btn-primary" data-jg-browser="${i}">${icon('external')}Open in browser</button>` : r.need === 'review' ? `<button class="btn btn-sm" data-jg-downloads>${icon('download')}Open Downloads</button>` : ''}</div>`).join('');
+      const pending = rows.filter((r) => r.pending).length, needYou = rows.filter((r) => r.need).length;
+      p.innerHTML = pending ? `<div class="spinner"></div> Installing ${plural(pending, 'item')}…${needYou ? ` · ${needYou} need${needYou === 1 ? 's' : ''} you` : ''}` : needYou ? `${plural(needYou, 'item')} need${needYou === 1 ? 's' : ''} you. Do that, or click <b>Skip, join now</b>.` : 'All set. Joining…';
+    };
+    list.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-jg-browser]');
+      if (b) {
+        const r = rows[Number(b.dataset.jgBrowser)]; b.disabled = true;
+        api.invoke('friendGear:browser', r.slot, r.name)
+          .then((ok) => { if (ok) { toast('A browser window opened: click the download button there. It installs by itself.', 'info', 6000); } else toast('CoreMX lost track of this download. Sync the server riders again, then try Open in browser.', 'err', 6000); })
+          .catch((err) => toast(esc(cleanErr(err)), 'err', 6000));
+        return;
+      }
+      if (ev.target.closest('[data-jg-downloads]')) { joinNow = true; closedByUs = true; m.close(); go('downloads'); toast('Make the choice there, then join the server again.', 'info', 6000); }
+    });
+    draw();
+    while (!joinNow) {
+      const tracked = rows.filter((r) => r.track);
+      let sts = [];
+      try { sts = await api.invoke('friendGear:statuses', tracked.map((r) => ({ slot: r.slot, name: r.name }))); } catch {}
+      if (joinNow) return;
+      tracked.forEach((r, i) => Object.assign(r, judgeJoinGear(r, sts[i], Date.now())));
+      draw();
+      if (!rows.some((r) => r.pending || r.need)) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (joinNow) return;
+    const failed = rows.filter((r) => r.cls === 'err').length;
+    if (failed) toast(`${plural(failed, 'item')} couldn't be installed. The overlay and Missing gear say which.`, 'info', 6000);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    if (joinNow) return;
+    closedByUs = true; m.close(); join();
   });
+}
+
+// The join window's gear list (Online tab, Download & join): one row per item a rider wears that you
+// don't have. track: installs from MXB Mods, so its state is read again every second (friendGear:statuses).
+function joinGearRows(results) {
+  const rows = [];
+  for (const r of results || []) {
+    const cur = Object.fromEntries((r.equipped || []).map((e) => [e.slot, e.value]));
+    for (const it of r.items || []) {
+      const name = it.value || cur[it.slot] || '';
+      const base = { rider: r.name || '', slot: it.slot, name, label: it.label || String(name).replace(/_/g, ' ') || it.slot, since: Date.now() };
+      const info = (text, cls = 'warn') => rows.push({ ...base, text, cls });
+      switch (it.state) {
+        case 'page': rows.push({ ...base, track: true, ...judgeJoinGear(base, it.page, Date.now()) }); break;
+        case 'linkfailed': rows.push({ ...base, track: true, firstError: it.error || '', ...judgeJoinGear({ ...base, firstError: it.error || '' }, null, Date.now()) }); break;
+        case 'downloaded': info('Downloaded', 'ok'); break;
+        case 'outdated': info('Their file differs from what its MXB Mods download gives now, so it is not installed'); break;
+        case 'nolink': info('Not on MXB Mods as their exact file'); break;
+        case 'waitsfor': info(`Needs ${(it.needs || []).map((n) => String(n.name).replace(/_/g, ' ')).join(', ') || 'another mod'} first`); break;
+        case 'offline': info('Comes when their CoreMX is open'); break;
+        case 'failed': case 'stalled': info(it.error ? `Couldn't get it: ${it.error}` : "Couldn't get it", 'err'); break;
+        default: break;
+      }
+    }
+    const paid = (r.unavailable || []).filter((u) => /paid|store-protected/i.test(u.error || '')).length;
+    if (paid) rows.push({ rider: r.name || '', label: plural2(paid, 'paid item'), text: 'Paid items are not shared', cls: '' });
+  }
+  return rows;
+}
+const plural2 = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// One tracked item's row from its friend-gear status (null: no fetch yet). Searching for over a minute
+// counts as failed. need: 'browser' (an Open in browser button) or 'review' (a choice in Downloads).
+function judgeJoinGear(row, st, now) {
+  const out = { pending: false, need: null, pct: null, cls: '', text: '' };
+  const browserOnly = (err) => /browser/i.test(err || '');
+  if (!st || st.state === 'searching') {
+    if (!st && browserOnly(row.firstError)) return { ...out, need: 'browser', cls: 'warn', text: 'Only downloads in your browser' };
+    if (!st && row.firstError) return { ...out, cls: 'err', text: `Couldn't install: ${row.firstError}` };
+    if (now - (row.since || now) > 60 * 1000) return { ...out, cls: 'err', text: "Couldn't find its download" };
+    return { ...out, pending: true, text: 'Finding its download…' };
+  }
+  if (st.state === 'installed') return { ...out, cls: 'ok', text: 'Installed' };
+  if (st.state === 'failed' || st.state === 'nomatch') {
+    if (browserOnly(st.error)) return { ...out, need: 'browser', cls: 'warn', text: 'Only downloads in your browser' };
+    return { ...out, cls: 'err', text: st.error ? `Couldn't install: ${st.error}` : "Couldn't install" };
+  }
+  switch (st.jobState) {
+    case 'queued': return { ...out, pending: true, text: 'Queued' };
+    case 'downloading': {
+      const pct = st.progress == null ? null : Math.round(st.progress * 100);
+      return { ...out, pending: true, pct, text: pct == null ? 'Downloading…' : `Downloading ${pct}%` };
+    }
+    case 'browser': return { ...out, need: 'browser-open', cls: 'warn', text: 'Click the download button in the browser window' };
+    case 'review': return { ...out, need: 'review', cls: 'warn', text: 'Needs a choice in Downloads' };
+    case 'extracting': return { ...out, pending: true, text: 'Unpacking…' };
+    default: return { ...out, pending: true, text: 'Installing…' };
+  }
 }
 
 function openLiveServer(s) {

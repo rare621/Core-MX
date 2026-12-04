@@ -50,12 +50,15 @@ function create({ site, startJob, jobStatus, isInstalled, lookup = async () => (
   function status(slot, name) {
     const s = items.get(keyOf(slot, name));
     if (!s) return null;
-    const out = { state: s.state, via: s.via, title: s.title, link: s.link, postId: s.postId, error: s.error };
+    const out = { state: s.state, via: s.via, title: s.title, link: s.link, postId: s.postId, error: s.error, jobId: s.jobId || null };
     if (s.jobId) {
       const j = jobStatus(s.jobId);
       if (j && j.status === 'done') out.state = 'installed';
       else if (j && j.status === 'error') { out.state = 'failed'; out.error = j.error; }
       else if (j) out.state = 'installing';
+      // Where its install job is (queued, downloading, browser, extracting, installing, review) and how
+      // far the download got (0-1, when the size is known): for the join window and the overlay.
+      if (j) { out.jobState = j.status; out.progress = j.total > 0 ? Math.min(1, (j.received || 0) / j.total) : null; }
     }
     return out;
   }

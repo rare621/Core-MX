@@ -1452,8 +1452,8 @@ static const GameList *ovModelList(int row) {
 }
 
 /* The order reasons are shown in (the most useful first). */
-#define WAIT_CODES 9
-static const char *const WAIT_ORDER[WAIT_CODES] = { "installing", "uploading", "offline", "bike", "paid", "outdated", "nolink", "nomatch", "failed" };
+#define WAIT_CODES 12
+static const char *const WAIT_ORDER[WAIT_CODES] = { "browser", "review", "downloading", "installing", "uploading", "offline", "bike", "paid", "outdated", "nolink", "nomatch", "failed" };
 /* The first reason code CoreMX gave for this rider's missing items, or NULL. */
 static const char *riderWaitCode(const LookStatus *st) {
   const char *const *ORDER = WAIT_ORDER;
@@ -1489,7 +1489,10 @@ static int riderWait(const LookStatus *st, char *line) {
   {
     const char *who = st->name[0] ? st->name : "their";
     const char *sfx = st->name[0] ? "'s" : "";
-    if (!strcmp(w.code, "uploading")) sprintf(line, "%.28s: uploading from %.24s%s CoreMX...", w.label, who, sfx);
+    if (!strcmp(w.code, "browser")) sprintf(line, "%.28s: needs your browser, click Open in browser in CoreMX", w.label);
+    else if (!strcmp(w.code, "review")) sprintf(line, "%.30s: needs a choice in CoreMX Downloads", w.label);
+    else if (!strcmp(w.code, "downloading")) sprintf(line, "%.40s: downloading from MXB Mods...", w.label);
+    else if (!strcmp(w.code, "uploading")) sprintf(line, "%.28s: uploading from %.24s%s CoreMX...", w.label, who, sfx);
     else if (!strcmp(w.code, "offline")) sprintf(line, "%.28s: waiting for %.24s%s CoreMX to come online", w.label, who, sfx);
     else if (!strcmp(w.code, "bike")) sprintf(line, "%.32s: comes with a bike you don't have", w.label);
     else if (!strcmp(w.code, "paid")) sprintf(line, "%.36s: paid, not shared", w.label);
@@ -1810,7 +1813,7 @@ static void riderTodo(unsigned char *base, LookStatus *st, char *status, char *t
   else if (waiting) { strcpy(status, "Ready: pits & back"); sprintf(todo, "Go to the pits and back to the track to see their %.30s", st->models); *dot = 0xFFFFB46C; }
   else if (st->missing) {
     const char *code = riderWaitCode(st);
-    strcpy(status, code && !strcmp(code, "uploading") ? "Uploading" : code && !strcmp(code, "offline") ? "Their CoreMX is off" : code && !strcmp(code, "paid") ? "Paid gear" : code && !strcmp(code, "installing") ? "Installing" : code && !strcmp(code, "nomatch") ? "Needs you" : code && !strcmp(code, "outdated") ? "Out of date" : code && !strcmp(code, "nolink") ? "Not shared" : "Missing items");
+    strcpy(status, code && !strcmp(code, "browser") ? "Needs your browser" : code && !strcmp(code, "review") ? "Needs you" : code && !strcmp(code, "downloading") ? "Downloading" : code && !strcmp(code, "uploading") ? "Uploading" : code && !strcmp(code, "offline") ? "Their CoreMX is off" : code && !strcmp(code, "paid") ? "Paid gear" : code && !strcmp(code, "installing") ? "Installing" : code && !strcmp(code, "nomatch") ? "Needs you" : code && !strcmp(code, "outdated") ? "Out of date" : code && !strcmp(code, "nolink") ? "Not shared" : "Missing items");
     if (!riderWait(st, todo)) {
       if (st->firstMissing[0]) sprintf(todo, "Needs %.40s%s (check CoreMX sync)", st->firstMissing, st->missing > 1 ? " and more" : "");
       else sprintf(todo, "%d item%s not available to you yet", st->missing, st->missing == 1 ? "" : "s");

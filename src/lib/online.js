@@ -31,10 +31,33 @@ const RELOAD_FOR = { bikePaint: 'bikepaints', helmet: 'helmets', helmetPaint: 'h
 // sending it), offline (their CoreMX is closed), paid (not shared), bike (comes with a bike you don't
 // have), failed. Older plugins skip these lines. status: rider id -> sync report (items, unavailable).
 const WAIT_ITEM = { page: 'installing', waiting: 'uploading', uploading: 'uploading', offline: 'offline', failed: 'failed', stalled: 'failed', linkfailed: 'failed', nolink: 'nolink', outdated: 'outdated', ready: 'installing' };
-function waitLines(lo, report, clean) {
+// An item CoreMX is getting from MXB Mods, as it stands right now (gearNow: friend-gear status of a
+// slot and name): downloading (with how far, in 10% steps), waiting for you in a browser window or
+// for a choice in Downloads, or the code it had when synced. [code, label] or null for WAIT_ITEM.
+const browserOnly = (err) => /browser/i.test(err || '');
+function liveWait(it, gearNow) {
+  if (it.state === 'linkfailed' && browserOnly(it.error) && !gearNow) return ['browser', it.value || it.label];
+  if (!gearNow || !['page', 'linkfailed'].includes(it.state) || !it.value) return null;
+  const st = gearNow(it.slot, it.value);
+  if (!st) return it.state === 'linkfailed' && browserOnly(it.error) ? ['browser', it.value] : null;
+  const label = String(it.value || it.label);
+  if ((st.state === 'failed' || st.state === 'nomatch') && browserOnly(st.error)) return ['browser', label];
+  if (st.state === 'failed' || st.state === 'nomatch') return ['failed', label];
+  if (st.state !== 'installing') return null;
+  if (st.jobState === 'browser') return ['browser', label];
+  if (st.jobState === 'review') return ['review', label];
+  if (st.jobState === 'downloading') return ['downloading', st.progress == null ? label : `${label.slice(0, 33)} ${Math.floor(st.progress * 10) * 10}%`];
+  return ['installing', label];
+}
+function waitLines(lo, report, clean, gearNow = null) {
   if (!report) return [];
   const out = [];
-  for (const it of report.items || []) if (WAIT_ITEM[it.state] && !blockedBy(report, it.slot)) out.push([WAIT_ITEM[it.state], it.value || it.label]);
+  for (const it of report.items || []) {
+    if (blockedBy(report, it.slot)) continue;
+    const live = liveWait(it, gearNow);
+    if (live) out.push(live);
+    else if (WAIT_ITEM[it.state]) out.push([WAIT_ITEM[it.state], it.value || it.label]);
+  }
   for (const u of report.unavailable || []) {
     if (u.state === 'have' || blockedBy(report, u.slot)) continue;
     const find = u.find && { searching: 'installing', installing: 'installing', nomatch: 'nomatch', failed: 'nomatch', installed: 'nomatch' }[u.find.state];
@@ -63,14 +86,14 @@ function withGameRider(loadouts, gameRiders) {
     return { ...l, num: Number(g.num), bikeId: l.bike };
   }).filter(Boolean);
 }
-function looksText(loadouts, reload, stamp, reports = {}) {
+function looksText(loadouts, reload, stamp, reports = {}, gearNow = null) {
   const clean = (v) => String(v || '').replace(/[\t\r\n]/g, ' ').trim().slice(0, 63);
   const lines = [`coremx-looks 1 ${stamp}`, `reload\t${reload.join(',')}`];
   for (const lo of loadouts) {
     const cur = Object.fromEntries((lo.equipped || []).map((e) => [e.slot, e.value]));
     // The CoreMX name is the last column (older plugins read only the gear columns).
     lines.push(['look', lo.num, clean(lo.bikeId), ...LOOK_FIELDS.map((f) => clean(cur[f])), clean(lo.name).slice(0, 40)].join('\t'));
-    lines.push(...waitLines(lo, reports[lo.id], clean));
+    lines.push(...waitLines(lo, reports[lo.id], clean, gearNow));
   }
   return lines.join('\n') + '\n';
 }
@@ -1069,11 +1092,12 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     for (const r of results) for (const it of r.items || []) if (it.state === 'downloaded' && RELOAD_FOR[it.slot]) reload.add(RELOAD_FOR[it.slot]);
     if (reload.size) await onInstalled();
     const reports = Object.fromEntries(results.map((r) => [r.id, r]));
-    const states = results.map((r) => [r.id, (r.items || []).map((it) => it.state), (r.unavailable || []).map((u) => [u.state, u.find?.state])]);
+    // With each item's live MXB Mods state (downloading 40%, waiting in a browser...): the overlay says it.
+    const states = results.map((r) => [r.id, (r.items || []).map((it) => [it.state, liveWait(it, gearStatus)]), (r.unavailable || []).map((u) => [u.state, u.find?.state])]);
     const key = JSON.stringify([riders.map((r) => [r.num, r.bikeId, r.equipped]), states]) + [...reload].join();
     if (key === looksKey && !reload.size) return;
     looksKey = key;
-    await fsp.writeFile(looksPath() + '.tmp', looksText(riders, [...reload], Date.now(), reports));
+    await fsp.writeFile(looksPath() + '.tmp', looksText(riders, [...reload], Date.now(), reports, gearStatus));
     await fsp.rename(looksPath() + '.tmp', looksPath());
   }
 

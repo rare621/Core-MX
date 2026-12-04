@@ -774,6 +774,9 @@ function emitJob(j) {
   if (j.status === 'done' && j.postId && !j.catalogQueued) { j.catalogQueued = true; setTimeout(() => reportCatalog(), 3000); }
   if (j.friendGear && j.status === 'done' && !j.friendSynced) { j.friendSynced = true; setTimeout(() => online?.syncPaints().catch(() => {}), 1500); }
   if (['done', 'error'].includes(j.status) && !j.siteFilesCleared) { j.siteFilesCleared = true; setTimeout(clearSiteFiles, 5000); }
+  // A friend gear install changed state (downloading, waiting in a browser, done...): the overlay's
+  // rider list says so (online.js waitLines). Not on every progress update.
+  if (j.friendGear && j.lastOverlayState !== j.status) { j.lastOverlayState = j.status; online?.refreshGearStatus(); }
   if (j.friendGear && j.status === 'error' && !j.friendSynced) { j.friendSynced = true; friendGear.jobFailed(j.id); online?.refreshGearStatus(); }
   send('jobs:update', jobView(j));
 }
@@ -976,7 +979,7 @@ const friendGear = require('./src/lib/friend-gear').create({
     runDownload(j);
     return j.id;
   },
-  jobStatus: (id) => { const j = jobs.get(id); return j ? { status: j.status, error: j.error } : null; },
+  jobStatus: (id) => { const j = jobs.get(id); return j ? { status: j.status, error: j.error, received: j.received, total: j.total } : null; },
   lookup: (keys) => online ? online.catalogLookup(keys) : {},
   reportBad: (key, postId) => online?.catalogBad(key, postId),
   isInstalled: (postId) => Object.values(store.get('installs') || {}).some((r) => Number(r.postId) === Number(postId))
@@ -2104,6 +2107,8 @@ function registerIpc() {
     return files.length ? ipcAdopt(files) : false;
   });
   handle('friendGear:browser', (slot, name) => friendGear.openInBrowser(String(slot || ''), String(name || '')));
+  // The join window's items: each one's MXB Mods install state (friend-gear status), at most 64.
+  handle('friendGear:statuses', (list) => (Array.isArray(list) ? list.slice(0, 64) : []).map((it) => friendGear.status(String((it && it.slot) || ''), String((it && it.name) || ''))));
   handle('plugins:scan', async () => {
     return pluginState.list(store.get('settings').gameInstallDir, store.get('installs') || {});
   });
