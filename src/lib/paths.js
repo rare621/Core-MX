@@ -128,6 +128,33 @@ function detectGameInstallDir() {
   return null;
 }
 
+// Steam's record of the MX Bikes install (appmanifest_655500.acf): the installed build and whether
+// Steam has an update for it. StateFlags bits: 2 update required, 4 fully installed, 256 update
+// running, 512 update paused, 1024 update started. Steam writes the record itself, so this works the
+// same for every rider on Windows and Linux.
+function parseAppManifest(text) {
+  const val = (key) => { const m = String(text || '').match(new RegExp(`"${key}"\\s+"([^"]*)"`, 'i')); return m ? m[1] : ''; };
+  const flags = Number(val('StateFlags')) || 0;
+  const build = val('buildid'), target = val('TargetBuildID');
+  const updating = !!(flags & (256 | 1024));
+  const paused = !!(flags & 512);
+  const needsUpdate = !!(flags & 2) || updating || paused || (!!target && target !== '0' && !!build && target !== build);
+  return { flags, build, target: target && target !== '0' ? target : '', needsUpdate, updating, paused };
+}
+function gameUpdateState() {
+  let first = null;
+  for (const lib of steamLibraries()) {
+    const acf = path.join(lib, 'steamapps', `appmanifest_${MXB_APPID}.acf`);
+    let text; try { text = fs.readFileSync(acf, 'utf8'); } catch { continue; }
+    const state = { found: true, ...parseAppManifest(text) };
+    // A leftover record in a library the game was moved out of: prefer the one with the game in it.
+    const dir = (text.match(/"installdir"\s+"([^"]+)"/) || [])[1] || 'MX Bikes';
+    if (fs.existsSync(path.join(lib, 'steamapps', 'common', dir))) return state;
+    first = first || state;
+  }
+  return first || { found: false, needsUpdate: false };
+}
+
 function findGameExe(installDir) {
   if (!installDir) return null;
   try {
@@ -151,4 +178,4 @@ function modsFolderFromGlobalIni(text, userDir = '') {
   return '';
 }
 
-module.exports = { steamLibraries, bundledSevenZip, modsFolderFromGlobalIni, steamRoot, detectGameUserDir, userDirScore, userDirCandidates, detectGameInstallDir, findGameExe, detectSevenZip, detectUnrar, detectTar, MXB_APPID };
+module.exports = { steamLibraries, bundledSevenZip, modsFolderFromGlobalIni, steamRoot, detectGameUserDir, userDirScore, userDirCandidates, detectGameInstallDir, findGameExe, parseAppManifest, gameUpdateState, detectSevenZip, detectUnrar, detectTar, MXB_APPID };

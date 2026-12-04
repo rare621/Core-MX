@@ -712,6 +712,9 @@ body[data-background="slate"] .content { background: rgba(12, 13, 17, .43); }
 .pc-bar .ico { width: 16px; height: 16px; color: #9db8ff; }
 .pc-bar span { white-space: nowrap; }
 .pc-bar b { color: var(--text); }
+.game-update-bar { box-shadow: inset 0 0 0 1px rgba(255, 190, 90, .4), 0 8px 24px rgba(0, 0, 0, .35); }
+.game-update-bar .ico { color: #ffc46b; }
+#pcBar ~ #gameUpdateBar, #gameUpdateBar ~ #pcBar { top: 108px; }
 /* Settings → CoreMX account */
 .set-sub { margin: 14px 0 4px; font-size: 13px; font-weight: 650; color: var(--text); }
 .set-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }

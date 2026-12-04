@@ -192,6 +192,38 @@ function drawPcBar(st) {
   }
 }
 document.addEventListener('click', (e) => { if (e.target.closest('#pcBar [data-use-pc]')) useThisPc(); });
+
+// A line at the top when Steam has an MX Bikes update waiting (Steam's own install record, read on
+// this PC): riders on different game versions can have trouble riding together. Checked at start,
+// every 5 minutes and when CoreMX comes back to the front. Hidden for that update once dismissed.
+let gameUpdateAt = 0;
+async function checkGameUpdate(force = false) {
+  if (!force && Date.now() - gameUpdateAt < 30 * 1000) return;
+  gameUpdateAt = Date.now();
+  let st; try { st = await api.invoke('game:updateState'); } catch { return; }
+  drawGameUpdateBar(st);
+}
+function drawGameUpdateBar(st) {
+  let bar = $('#gameUpdateBar');
+  const key = st && `${st.build}>${st.target || 'new'}`;
+  if (!st || !st.needsUpdate || localStorage.getItem('gameUpdateDismissed') === key) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'gameUpdateBar'; bar.className = 'pc-bar game-update-bar'; document.body.append(bar); }
+  bar.dataset.key = key;
+  const text = st.updating ? 'Steam is updating <b>MX Bikes</b>. Wait for it to finish before you ride.'
+    : st.paused ? 'An <b>MX Bikes</b> update is paused in Steam. Resume it before you ride.'
+    : '<b>MX Bikes</b> has an update in Steam. Close the game and let Steam update it.';
+  const html = `${icon('download')}<span>${text}</span><button class="btn btn-sm" data-game-update-open>Open Steam</button><button class="btn btn-sm btn-ghost btn-icon" data-game-update-hide title="Hide until the next update">${icon('x')}</button>`;
+  if (bar.innerHTML !== html) bar.innerHTML = html;
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#gameUpdateBar [data-game-update-open]')) api.invoke('game:openSteamDownloads').catch(() => toast('Open Steam and check Downloads.', 'info', 5000));
+  if (e.target.closest('#gameUpdateBar [data-game-update-hide]')) { const bar = $('#gameUpdateBar'); localStorage.setItem('gameUpdateDismissed', bar?.dataset.key || ''); bar?.remove(); }
+});
+if (typeof window !== 'undefined' && typeof api !== 'undefined') {
+  setTimeout(() => checkGameUpdate(true), 3000);
+  setInterval(() => checkGameUpdate(true), 5 * 60 * 1000);
+  window.addEventListener('focus', () => checkGameUpdate());
+}
 // Using CoreMX here tells the service this PC is in use (at most once a minute): an idle PC hands over quietly.
 let pcUseAt = 0;
 function notePcUse() {

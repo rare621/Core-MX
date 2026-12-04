@@ -1838,6 +1838,9 @@ function registerIpc() {
   handle('game:setValues', async (values) => profile.writeValues(profUserDir(), await profName(), values));
   handle('game:quickStart', async (opts) => game.quickStart(profUserDir(), await profName(), opts));
   handle('game:running', () => profile.isGameRunning());
+  // Whether Steam has an MX Bikes update waiting (Steam's own install record; see paths.gameUpdateState).
+  handle('game:updateState', () => paths.gameUpdateState());
+  handle('game:openSteamDownloads', () => shell.openExternal('steam://open/downloads'));
   handle('game:join', async (address, name) => {
     const addr = game.validAddress(address);
     if (!addr) throw new Error('That address should look like 123.45.67.89:54210');
