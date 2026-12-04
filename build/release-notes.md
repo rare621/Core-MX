@@ -1,10 +1,11 @@
-CoreMX 1.0.62
+CoreMX 1.0.63
 
-Sorry for all the updates. We found a couple of big problems that needed fixing ASAP, and apparently I can't sleep knowing the plugin is taking a nap while a helmet looks sideways. My sleep schedule has filed a formal complaint.
+This update gives your drives some breathing room and makes game updates easier to spot.
 
-- The CoreMX game plugin now works with the current MX Bikes build.
-- If a game update or crash switches off part of the plugin, CoreMX tells you what happened and what is affected. You'll see it in a pop-up, on Friends, and in Settings → Plugins.
-- Updating the plugin clears its old switched-off warning. If it switched off after a crash, you can turn it back on for the next game start.
-- The SM10 helmet now faces the right way in the 3D preview.
+- If Steam has an MX Bikes update waiting, CoreMX now shows a notice at the top with a shortcut to Steam.
+- CoreMX clears old page caches when it starts and keeps the built-in browser cache smaller.
+- MEGA downloads no longer leave an extra copy sitting in CoreMX's browser storage.
+- If your mods are on another drive, new installs use temporary space beside that mods folder.
+- If a drive fills up, CoreMX shows a useful message and retries saving once there's room instead of crashing.
 
-The Linux build is still experimental. Thanks for putting up with my update button getting more exercise than my dirt bike!
+The Linux build is still experimental, so please let me know if you run into problems. Thanks for bearing with the updates!
