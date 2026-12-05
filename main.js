@@ -383,6 +383,69 @@ async function addKnownServerAddresses(rows) {
     return matches.length === 1 ? { ...row, address: matches[0] } : row;
   });
 }
+// ---- Restoring your last gear on a new or reset PC ----
+// The service keeps the outfit your CoreMX last shared. A PC whose rider has no profile yet or wears
+// only stock gear (nothing paint sync would share) is offered it once: download every item and equip
+// it on the Rider tab (Apply writes it to the game). A PC with gear of its own is never offered it,
+// so nothing is copied between PCs that are in use. store 'gearRestore': { state: 'offer' | 'done' |
+// 'dismissed', loadout (while offered) }. Until it's checked or decided, this PC's outfit isn't shared.
+let gearRestoreRun = null;
+// The service is older than v33 (no saved outfit to ask for): nothing is held, and nothing is decided,
+// so the offer still comes once the service is updated. Asked again when CoreMX next starts.
+let gearRestoreUnsupported = false;
+function gearRestoreState() { return (store.get('gearRestore') || {}).state || null; }
+function gearRestoreHolds() {
+  const state = gearRestoreState();
+  if (state === 'done' || state === 'dismissed' || gearRestoreUnsupported) return false;
+  if (!state) checkGearRestore();
+  // Still offered but you've put gear of your own on this PC since (Rider tab, or the game): the offer
+  // ends and your outfit is shared. Checked at most once a minute.
+  else if (state === 'offer' && Date.now() - (gearRestoreHolds.checked || 0) > 60 * 1000) {
+    gearRestoreHolds.checked = Date.now();
+    localGearIsStock().then((stock) => { if (!stock && gearRestoreState() === 'offer') setGearRestore('done'); }).catch(() => {});
+  }
+  return true;
+}
+function setGearRestore(state, loadout = null) {
+  store.set('gearRestore', { state, at: Date.now(), ...(loadout ? { loadout } : {}) });
+  if (state === 'offer') send('gearRestore:offer', {});
+  else online?.syncPaints().catch(() => {});   // shares this PC's outfit now (it was held)
+}
+// Gear of your own on this PC: the outfit for the profile's current bike has anything paint sync shares.
+async function localGearIsStock() {
+  const list = await profile.listProfiles(profUserDir()).catch(() => null);
+  if (!list || !list.last) return true;
+  const prof = await profile.readProfile(profUserDir(), list.last);
+  const bike = profile.currentBike(prof);
+  if (!bike) return true;
+  const o = await paintsync.outfitFiles(modsDir(), prof, bike, [], stockRiderPkz());
+  return !o.items.length && !o.unavailable.some((u) => u.included !== 'bike');
+}
+const restorable = (lo) => !!lo && !!lo.bike && ((lo.items || []).length > 0 || (lo.unavailable || []).some((u) => u.included !== 'bike'));
+function checkGearRestore() {
+  if (gearRestoreRun) return gearRestoreRun;
+  gearRestoreRun = (async () => {
+    if (gearRestoreState() || !online) return;
+    const lo = await online.myLoadout();   // throws while offline: checked again on the next sync
+    if (lo && lo.unsupported) { gearRestoreUnsupported = true; online.syncPaints().catch(() => {}); return; }
+    if (!restorable(lo)) return setGearRestore('done');
+    if (!(await localGearIsStock())) return setGearRestore('done');
+    setGearRestore('offer', lo);
+  })().catch(() => {}).finally(() => { gearRestoreRun = null; });
+  return gearRestoreRun;
+}
+async function gearRestoreView() {
+  const g = store.get('gearRestore') || {};
+  if (g.state !== 'offer' || !g.loadout) return null;
+  const lo = g.loadout;
+  const stock = new Set((lo.equipped || []).filter((e) => e.state === 'default').map((e) => e.slot));
+  const list = await profile.listProfiles(profUserDir()).catch(() => null);
+  return {
+    name: lo.name || '', bike: lo.bike, bikeName: lo.bikeName || lo.bike, at: lo.at || 0, profile: list?.last || null,
+    haveBike: !!(gearAssets.validName(lo.bike) && await profile.findBikeDir(modsDir(), lo.bike)),
+    equipped: (lo.equipped || []).map((e) => ({ slot: e.slot, label: e.label, value: e.value, stock: stock.has(e.slot) })),
+  };
+}
 function rootFor(disabled) { return disabled ? disabledDir() : modsDir(); }
 function insideRoots(p) {
   const n = path.resolve(p).toLowerCase();
@@ -2013,7 +2076,24 @@ function registerIpc() {
   // The rider is using CoreMX on this PC ('use'), or chose "Use this PC" ('claim').
   handle('online:useDevice', (reason) => online.useDevice(reason === 'claim' ? 'claim' : 'use'));
   handle('online:share', (on) => online.setShare(on));
-  handle('online:servers', async (force = false) => { const result = await online.servers(); const servers = await addKnownServerAddresses(result.servers); return { ...result, servers: await serverPing.measure(servers, undefined, !!force) }; });
+  // Restoring your last gear on this PC (see checkGearRestore).
+  handle('gearRestore:get', async () => { if (!gearRestoreState()) await checkGearRestore(); return gearRestoreView(); });
+  handle('gearRestore:sync', async () => {
+    const g = store.get('gearRestore') || {};
+    if (g.state !== 'offer' || !g.loadout) return [];
+    return online.syncOwnLoadout(g.loadout);
+  });
+  handle('gearRestore:haveBike', async () => !!(await gearRestoreView())?.haveBike);
+  // equipped: the Rider tab has it (Apply writes it); dismissed: No thanks. Either way, sharing resumes.
+  handle('gearRestore:finish', (choice) => { if (gearRestoreState() === 'offer') setGearRestore(choice === 'equipped' ? 'done' : 'dismissed'); return true; });
+  handle('online:servers', async (force = false) => {
+    const result = await online.servers();
+    // Private (needs a password): another CoreMX rider's game said so (the service's row), or your own
+    // game's server list does.
+    const latest = await serverList.read(gameDataDir());
+    const servers = (await addKnownServerAddresses(result.servers)).map((s) => (s.private || serverList.isPrivate(latest, s) === true ? { ...s, private: true } : s));
+    return { ...result, servers: await serverPing.measure(servers, undefined, !!force) };
+  });
   handle('online:friends', async (force = false) => {
     // Each friend's Steam profile photo (CoreMX friend ids are Steam IDs).
     const me = steam.detect(paths.steamRoot());
@@ -2777,6 +2857,10 @@ app.whenReady().then(async () => {
       const matches = [...((await knownServerAddresses()).get(serverNameKey(name)) || [])];
       return matches.length === 1 ? matches[0] : null;
     },
+    // Whether your game's server list marks the server you're on as private (needs a password).
+    serverPrivate: async (address, name) => serverList.isPrivate(await serverList.read(gameDataDir()), { address, name }) === true,
+    // Until this PC has decided on restoring your last gear, its stock outfit isn't shared.
+    holdShare: () => gearRestoreHolds(),
     // Whether a model a friend's paint needs is installed (bike / helmet / boots / protection).
     haveMod: async (n) => {
       if (n.kind === 'bike') return !!(lastScan && lastScan.items.some((i) => !i.disabled && i.group === 'bikes' && i.name === n.name)) || fs.existsSync(path.join(modsDir(), 'bikes', n.name + '.pkz'));

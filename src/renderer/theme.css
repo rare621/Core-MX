@@ -443,6 +443,8 @@ select option { background: var(--solid-2); color: var(--text); }
 .srv-heading { display: flex; align-items: center; gap: 7px; min-width: 0; margin-bottom: 3px; }
 .srv-heading .t { flex: 0 1 auto; min-width: 0; }
 .live-host-label { flex: none; padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.live-private-label { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.live-private-label svg { width: 11px; height: 11px; }
 .live-address-status { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ride-friends { display: flex; flex-direction: column; gap: 8px; }
 .ride-friend { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; background: rgba(48, 209, 88, .07); box-shadow: inset 0 0 0 1px rgba(48, 209, 88, .22); animation: rowIn .4s var(--out) both; }

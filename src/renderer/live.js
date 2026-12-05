@@ -397,11 +397,11 @@ async function drawLiveServers(refresh) {
       const tl = trackLabel(s);
       const cap = Number(s.capacity || s.maxPlayers) || 0, pingTone = s.ping == null ? '' : s.ping < 80 ? 'good' : s.ping < 150 ? 'ok' : 'bad';
       return `<div class="srv live-srv" data-live-open="${all.indexOf(s)}" style="cursor:pointer"><div class="srv-pop ${s.riders.length ? 'busy' : ''}"><b>${s.riders.length}</b><small>${cap ? '/' + cap : 'riders'}</small></div>${pingTone ? `<span class="ping-dot ${pingTone}" title="${s.ping} ms"></span>` : ''}
-        <div class="srv-txt"><div class="srv-heading"><div class="t">${esc(s.name)}</div>${s.hosted ? `<span class="live-host-label" title="Hosted from MX Bikes rather than a dedicated server">Game hosted</span><span class="live-address-status" title="${s.addressObserved ? 'A rider who joined this World reported the game endpoint. Direct Join still depends on the host being reachable.' : 'This address is estimated from the host connection and game port. Direct Join may time out.'}">Address ${s.addressObserved ? 'observed' : 'estimated'}</span>` : ''}</div>
+        <div class="srv-txt"><div class="srv-heading"><div class="t">${esc(s.name)}</div>${s.private ? `<span class="live-private-label" title="Needs a password. Join it through MX Bikes: Multiplayer.">${icon('key')}Private</span>` : ''}${s.hosted ? `<span class="live-host-label" title="Hosted from MX Bikes rather than a dedicated server">Game hosted</span><span class="live-address-status" title="${s.addressObserved ? 'A rider who joined this World reported the game endpoint. Direct Join still depends on the host being reachable.' : 'This address is estimated from the host connection and game port. Direct Join may time out.'}">Address ${s.addressObserved ? 'observed' : 'estimated'}</span>` : ''}</div>
           <div class="m">${tl ? (have ? `<span style="color:var(--ok)">${icon('check')} ${esc(tl)}</span>` : `<span style="color:var(--warn)">${icon('alert')} ${esc(tl)} — not installed</span>`) : '<span class="muted">Track unknown</span>'}
           ${sessionLabel(s) ? ` · <b>${esc(sessionLabel(s))}</b>` : ''} · ${icon('user')} ${s.riders.length}${s.capacity || s.maxPlayers ? '/' + Number(s.capacity || s.maxPlayers) : ''} · ${s.ping == null ? 'Ping unknown' : `${s.ping} ms`}${s.categories.length ? ` · ${esc(s.categories.slice(0, 3).join(', '))}` : ''} · <span class="muted" data-live-seen="${i}">${esc(timeAgo(s.lastSeen))}</span></div></div>
         <div class="jactions">${tl && !have ? `<button class="btn btn-sm" data-live-find="${all.indexOf(s)}">${icon('search')}Get track</button>` : ''}
-          ${s.address ? `<button class="btn btn-sm btn-primary" data-live-join="${all.indexOf(s)}">${icon('play')}Join</button>` : `<button class="btn btn-sm" data-live-address="${all.indexOf(s)}" title="MX Bikes does not expose server IP addresses to plugins">${icon('settings')}Set address</button>`}</div></div>`;
+          ${s.private ? `<button class="btn btn-sm" data-live-join="${all.indexOf(s)}" title="Needs a password: join it through MX Bikes">${icon('key')}Join in MX Bikes</button>` : s.address ? `<button class="btn btn-sm btn-primary" data-live-join="${all.indexOf(s)}">${icon('play')}Join</button>` : `<button class="btn btn-sm" data-live-address="${all.indexOf(s)}" title="MX Bikes does not expose server IP addresses to plugins">${icon('settings')}Set address</button>`}</div></div>`;
     }).join('') || `<div class="set-card muted" style="text-align:center;padding:28px">No live servers yet. Servers appear here as soon as anyone using the app (with the plugin) rides on one.</div>`}</div>`;
   const qi = $('#allSrvQ');
   $$('[data-server-filter]', box).forEach((select) => select.addEventListener('change', () => { S.allSrv.filters[select.dataset.serverFilter] = select.value; drawLiveServers(); }));
@@ -486,7 +486,29 @@ function lapChallenge(t, cl) {
   toast(`Set up: <b>${esc(track.title || track.name)}</b>${bike ? ' on <b>' + esc(bike.title || bike.name) + '</b>' : ''}. Beat ${esc(cl.entries[0]?.name || 'the best')}: ${cl.entries[0] ? lapTime(cl.entries[0].time) : ''}`, 'ok', 6000);
 }
 
-async function joinLiveServer(s) {
+// A private server (needs a password): CoreMX can't give MX Bikes a password, so a join from here
+// times out. Say so and point to the game's Multiplayer screen, where the password is asked for.
+function privateServerDialog(s, tryAnyway) {
+  const m = modal({
+    title: `${icon('key')} ${esc(s.name)} is private`, size: 'sm',
+    body: `<p style="margin-top:0">This server needs a password, so joining from CoreMX times out.</p>
+      <p class="muted">Join it through MX Bikes instead: open <b>Multiplayer</b>, find <b>${esc(s.name)}</b> in the list and enter the password the host gave you.</p>`,
+    foot: `${s.address ? '<button class="btn" data-pv-try>Try anyway</button>' : ''}<span class="grow"></span><button class="btn" data-close>Close</button><button class="btn btn-primary" data-pv-open>${icon('play')}Open MX Bikes</button>`,
+  });
+  $('[data-pv-open]', m).addEventListener('click', async () => {
+    m.close();
+    try {
+      if (await api.invoke('game:running')) { toast('MX Bikes is already open: go to Multiplayer and find the server there.', 'info', 6000); return; }
+      if (await confirmRiderBeforeGame('launch') === 'cancel') return;
+      await api.invoke('game:launch');
+      toast(`Opening MX Bikes. Go to <b>Multiplayer</b> and join <b>${esc(s.name)}</b> with its password.`, 'info', 8000);
+    } catch (e) { toast(esc(cleanErr(e)), 'err', 5000); }
+  });
+  const t = $('[data-pv-try]', m); if (t) t.addEventListener('click', () => { m.close(); tryAnyway(); });
+}
+
+async function joinLiveServer(s, { privateOk = false } = {}) {
+  if (s.private && !privateOk) return privateServerDialog(s, () => joinLiveServer(s, { privateOk: true }));
   if (typeof bikeCheck !== 'undefined' && (s.riders || []).length) {
     const result = bikeCheck.check(s.riders, installedBikeNames());
     if (result.missing.length && !(await missingBikesDialog(s, result))) return;
@@ -524,7 +546,9 @@ async function joinLiveServer(s) {
   const UPLOADING = ['waiting', 'uploading'];
   const count = (r, states) => r.items.filter((it) => states.includes(it.state)).length;
   const sizeOf = (r) => r.items.filter((it) => it.state === 'ready').reduce((n, it) => n + (it.size || 0), 0);
-  const want = riders.filter((r) => count(r, ['ready', ...UPLOADING, 'offline']));
+  // Missing paints, or models (helmet, boots, rider model, protector) CoreMX can look up on MXB Mods.
+  const modelsMissing = (r) => (r.unavailable || []).filter((u) => u.state === 'unavailable' && u.included !== 'bike' && !GEAR_UNFETCHABLE.test(u.error || '')).length;
+  const want = riders.filter((r) => count(r, ['ready', ...UPLOADING, 'offline', 'waitsfor']) || modelsMissing(r));
   if (!want.length) {
     if (riders.length) toast(`You already have the gear for ${riders.length === 1 ? esc(riders[0].name) : riders.length + ' riders'} on this server`, 'ok', 2500);
     return join();
@@ -532,118 +556,157 @@ async function joinLiveServer(s) {
   const fmt = (n) => (typeof fmtSize === 'function' ? fmtSize(n) : `${Math.round(n / 1024)} KB`);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const row = (r, i) => {
-    const ready = count(r, ['ready']), uploading = count(r, UPLOADING), offline = count(r, ['offline']);
+    const ready = count(r, ['ready', 'waitsfor']), uploading = count(r, UPLOADING), offline = count(r, ['offline']), models = modelsMissing(r);
     const paid = (r.unavailable || []).filter((u) => /paid|store-protected/i.test(u.error || '')).length;
     const needs = [...new Map(r.items.flatMap((it) => it.needs || []).map((n) => [`${n.kind}|${n.name}`, n])).values()];
-    const parts = [ready ? `${plural(ready, 'file')} · ${fmt(sizeOf(r))}` : '', uploading ? `${plural(uploading, 'file')} uploading from their CoreMX` : '', offline ? `${plural(offline, 'file')} when their CoreMX is online` : ''].filter(Boolean);
-    return `<label class="sr-row"><input type="checkbox" data-sr="${i}" ${ready || uploading ? 'checked' : ''}><span class="fr-av">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
+    const parts = [ready ? `${plural(ready, 'paint')}${sizeOf(r) ? ` · ${fmt(sizeOf(r))}` : ''}` : '', models ? plural(models, 'model') + ' (helmet, boots…)' : '', uploading ? `${plural(uploading, 'file')} uploading from their CoreMX` : '', offline ? `${plural(offline, 'file')} when their CoreMX is online` : ''].filter(Boolean);
+    return `<label class="sr-row"><input type="checkbox" data-sr="${i}" ${ready || uploading || models ? 'checked' : ''}><span class="fr-av">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
       <span class="sr-txt"><b>${esc(r.name)}</b><small>${parts.join(' · ')}${r.bikeName || r.bike ? ` · ${esc(prettyBikeId(r.bikeName || r.bike))}` : ''}</small>
       ${needs.filter((n) => !needInstalling(n, [...r.items, ...(r.unavailable || [])])).length ? `<small class="sr-warn">Needs ${needs.filter((n) => !needInstalling(n, [...r.items, ...(r.unavailable || [])])).map((n) => esc(n.name.replace(/_/g, ' '))).join(', ')} to show fully</small>` : ''}${needs.some((n) => needInstalling(n, [...r.items, ...(r.unavailable || [])])) ? `<small class="muted">Installing ${needs.filter((n) => needInstalling(n, [...r.items, ...(r.unavailable || [])])).map((n) => esc(n.name.replace(/_/g, ' '))).join(', ')}…</small>` : ''}${paid ? `<small class="muted">${paid} paid item${paid > 1 ? 's' : ''} not shared</small>` : ''}</span>
       <span class="sr-via" title="${r.via === 'name' ? 'Their Steam name matches a rider on this server' : 'Their game plugin reports this server'}">${r.via === 'name' ? 'Name match' : 'On server'}</span></label>`;
   };
+  // Closing the window any way (X, clicking outside, Skip) stops the wait; it never joins later by itself.
+  let joinNow = false;
   const m = modal({
-    title: `Riders on ${esc(s.name)}`, size: 'sm',
+    title: `Riders on ${esc(s.name)}`, size: 'sm', onClose: () => { joinNow = true; },
     body: `<p class="muted" style="margin-top:0">${want.length === 1 ? 'A rider' : `${want.length} riders`} on this server use${want.length === 1 ? 's' : ''} CoreMX. Download their gear so you see their bikes and outfits in game? CoreMX installs each item from the MXB Mods download it came from, and checks it is the exact same file. Your own outfit stays as it is.</p><div class="sr-list">${want.map(row).join('')}</div><div class="sr-progress muted" hidden></div>`,
     foot: `<button class="btn" data-sr-skip>Join without gear</button><span class="grow"></span><button class="btn btn-primary" data-sr-go>${icon('download')}Download & join</button>`,
   });
-  let joinNow = false, closedByUs = false;
-  m.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) joinNow = true; });
   $('[data-sr-skip]', m).addEventListener('click', () => {
     const waiting = m.dataset.waiting === '1';
-    joinNow = true; closedByUs = true; m.close(); join();
+    joinNow = true; m.close(); join();
     if (waiting) toast('Joining now. The rest of the gear keeps installing in the background; the CoreMX overlay in game shows what is still coming.', 'info', 7000);
   });
   $('[data-sr-go]', m).addEventListener('click', async (e) => {
     const ids = $$('[data-sr]', m).filter((c) => c.checked).map((c) => want[Number(c.dataset.sr)].id);
-    if (!ids.length) { closedByUs = true; m.close(); return join(); }
+    if (!ids.length) { m.close(); return join(); }
     const goBtn = e.target.closest('[data-sr-go]'); goBtn.disabled = true; goBtn.innerHTML = '<div class="spinner"></div>Waiting for gear…';
     // The other button joins right away; the gear keeps installing in the background.
     const skip = $('[data-sr-skip]', m);
     skip.textContent = 'Skip, join now'; skip.title = 'Join now. The gear keeps installing in the background.';
     m.dataset.waiting = '1';
     $('.modal-head h3', m).textContent = 'Getting gear before you join';
-    $('.modal-body > p', m).textContent = 'CoreMX joins by itself once every item is installed, so their bikes and outfits are there when you load in.';
-    const list = $('.sr-list', m);
+    $('.modal-body > p', m).textContent = 'CoreMX joins by itself once every item is installed (paints, helmets, boots, rider models and protectors), so their bikes and outfits are there when you load in.';
     const p = $('.sr-progress', m); p.hidden = false; p.innerHTML = '<div class="spinner"></div> Checking gear…';
+    const sync = () => api.invoke('online:syncServerRiders', s.name, ids, { id: s.id, address: s.address });
     let results;
-    try { results = await api.invoke('online:syncServerRiders', s.name, ids, { id: s.id, address: s.address }); }
-    catch (err) { if (!joinNow) { toast(esc(cleanErr(err)), 'err', 6000); closedByUs = true; m.close(); join(); } return; }
+    try { results = await sync(); }
+    catch (err) { if (!joinNow) { toast(esc(cleanErr(err)), 'err', 6000); m.close(); join(); } return; }
     if (joinNow) return;
-    const rows = joinGearRows(results);
-    if (!rows.some((r) => r.track)) {
-      const got = rows.filter((r) => r.cls === 'ok').length;
-      toast(got ? `Got ${plural(got, 'item')}` : 'Nothing to install from MXB Mods', 'ok', 4000);
-      closedByUs = true; m.close(); return join();
+    if (!gearWaitRows(results).some((r) => r.track || r.waits)) {
+      toast('Nothing to install from MXB Mods', 'ok', 4000);
+      m.close(); return join();
     }
-    let sig = '';
-    const draw = () => {
-      const s2 = JSON.stringify(rows.map((r) => [r.text, r.cls, r.need, r.pct]));
-      if (s2 === sig) return; sig = s2;
-      list.innerHTML = rows.map((r, i) => `<div class="sr-row jg-row${r.cls ? ' jg-' + r.cls : ''}"><span class="jg-ico">${r.pending ? '<div class="spinner"></div>' : icon(r.cls === 'ok' ? 'check' : r.cls === 'err' ? 'x' : 'info')}</span>
-        <span class="sr-txt"><b>${esc(r.label)}</b><small>${r.rider ? esc(r.rider) + ' · ' : ''}${esc(r.text)}</small>${r.pct != null ? `<span class="jg-bar"><i style="width:${r.pct}%"></i></span>` : ''}</span>
-        ${r.need === 'browser' ? `<button class="btn btn-sm btn-primary" data-jg-browser="${i}">${icon('external')}Open in browser</button>` : r.need === 'review' ? `<button class="btn btn-sm" data-jg-downloads>${icon('download')}Open Downloads</button>` : ''}</div>`).join('');
-      const pending = rows.filter((r) => r.pending).length, needYou = rows.filter((r) => r.need).length;
-      p.innerHTML = pending ? `<div class="spinner"></div> Installing ${plural(pending, 'item')}…${needYou ? ` · ${needYou} need${needYou === 1 ? 's' : ''} you` : ''}` : needYou ? `${plural(needYou, 'item')} need${needYou === 1 ? 's' : ''} you. Do that, or click <b>Skip, join now</b>.` : 'All set. Joining…';
-    };
-    list.addEventListener('click', (ev) => {
-      const b = ev.target.closest('[data-jg-browser]');
-      if (b) {
-        const r = rows[Number(b.dataset.jgBrowser)]; b.disabled = true;
-        api.invoke('friendGear:browser', r.slot, r.name)
-          .then((ok) => { if (ok) { toast('A browser window opened: click the download button there. It installs by itself.', 'info', 6000); } else toast('CoreMX lost track of this download. Sync the server riders again, then try Open in browser.', 'err', 6000); })
-          .catch((err) => toast(esc(cleanErr(err)), 'err', 6000));
-        return;
-      }
-      if (ev.target.closest('[data-jg-downloads]')) { joinNow = true; closedByUs = true; m.close(); go('downloads'); toast('Make the choice there, then join the server again.', 'info', 6000); }
+    const rows = await runGearWait({
+      list: $('.sr-list', m), progress: p, results, sync, stopped: () => joinNow, skipLabel: 'Skip, join now', doneText: 'All set. Joining…',
+      onDownloads: () => { joinNow = true; m.close(); go('downloads'); toast('Make the choice there, then join the server again.', 'info', 6000); },
     });
-    draw();
-    while (!joinNow) {
-      const tracked = rows.filter((r) => r.track);
-      let sts = [];
-      try { sts = await api.invoke('friendGear:statuses', tracked.map((r) => ({ slot: r.slot, name: r.name }))); } catch {}
-      if (joinNow) return;
-      tracked.forEach((r, i) => Object.assign(r, judgeJoinGear(r, sts[i], Date.now())));
-      draw();
-      if (!rows.some((r) => r.pending || r.need)) break;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    if (joinNow) return;
+    if (!rows || joinNow) return;
     const failed = rows.filter((r) => r.cls === 'err').length;
     if (failed) toast(`${plural(failed, 'item')} couldn't be installed. The overlay and Missing gear say which.`, 'info', 6000);
     await new Promise((resolve) => setTimeout(resolve, 600));
     if (joinNow) return;
-    closedByUs = true; m.close(); join();
+    m.close(); join();
   });
 }
 
-// The join window's gear list (Online tab, Download & join): one row per item a rider wears that you
-// don't have. track: installs from MXB Mods, so its state is read again every second (friendGear:statuses).
-function joinGearRows(results) {
+// ---------- Waiting for gear (the join window and the gear restore) ----------
+// One row per item that isn't installed: paints and liveries (items), and models (helmet, boots,
+// rider model, protector: unavailable entries CoreMX looks up on MXB Mods). track: read again every
+// second (friendGear:statuses). waits: a paint waiting for its model; once the model is in, the next
+// sync installs it. key keeps a row's start time across syncs. results: paintsync reports.
+const plural2 = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const GEAR_UNFETCHABLE = /paid|store-protected|tied to your account|account-bound/i;
+// bikeWaits: a livery waits for its bike (the restore gets the bike too); in the join window it doesn't.
+function gearWaitRows(results, prev = [], { bikeWaits = false } = {}) {
+  const old = new Map((prev || []).map((r) => [r.key, r]));
   const rows = [];
+  const add = (row) => rows.push({ ...row, since: old.get(row.key)?.since || Date.now() });
   for (const r of results || []) {
     const cur = Object.fromEntries((r.equipped || []).map((e) => [e.slot, e.value]));
+    const entries = [...(r.items || []), ...(r.unavailable || [])];
+    for (const u of r.unavailable || []) {
+      if (u.state === 'have') continue;
+      const name = cur[u.slot] || '';
+      const base = { key: `${r.id}|${u.slot}|${name}`, rider: r.name || '', slot: u.slot, name, label: String(name).replace(/_/g, ' ') || u.label || u.slot, model: true };
+      if (u.included === 'bike') { add({ ...base, label: u.label || base.label, text: `Comes with the bike (${prettyBikeId(r.bikeName || r.bike || '')})`, cls: 'warn', bikeItem: true }); continue; }
+      if (GEAR_UNFETCHABLE.test(u.error || '')) { add({ ...base, text: 'Paid or tied to their account, so it is not shared', cls: '' }); continue; }
+      if (!name) continue;
+      const row = { ...base, track: true };
+      add({ ...row, ...judgeJoinGear({ ...row, since: old.get(row.key)?.since || Date.now() }, u.find || null, Date.now()) });
+    }
     for (const it of r.items || []) {
       const name = it.value || cur[it.slot] || '';
-      const base = { rider: r.name || '', slot: it.slot, name, label: it.label || String(name).replace(/_/g, ' ') || it.slot, since: Date.now() };
-      const info = (text, cls = 'warn') => rows.push({ ...base, text, cls });
+      const base = { key: `${r.id}|${it.slot}|${name}`, rider: r.name || '', slot: it.slot, name, label: it.label || String(name).replace(/_/g, ' ') || it.slot };
+      const info = (text, cls = 'warn') => add({ ...base, text, cls });
+      const since = old.get(base.key)?.since || Date.now();
       switch (it.state) {
-        case 'page': rows.push({ ...base, track: true, ...judgeJoinGear(base, it.page, Date.now()) }); break;
-        case 'linkfailed': rows.push({ ...base, track: true, firstError: it.error || '', ...judgeJoinGear({ ...base, firstError: it.error || '' }, null, Date.now()) }); break;
+        case 'page': add({ ...base, track: true, ...judgeJoinGear({ ...base, since }, it.page, Date.now()) }); break;
+        case 'linkfailed': add({ ...base, track: true, firstError: it.error || '', ...judgeJoinGear({ ...base, since, firstError: it.error || '' }, null, Date.now()) }); break;
         case 'downloaded': info('Downloaded', 'ok'); break;
         case 'outdated': info('Their file differs from what its MXB Mods download gives now, so it is not installed'); break;
         case 'nolink': info('Not on MXB Mods as their exact file'); break;
-        case 'waitsfor': info(`Needs ${(it.needs || []).map((n) => String(n.name).replace(/_/g, ' ')).join(', ') || 'another mod'} first`); break;
+        case 'waitsfor': {
+          const needs = it.needs || [];
+          const names = needs.map((n) => String(n.name).replace(/_/g, ' ')).join(', ') || 'another mod';
+          if (needs.length && needs.every((n) => n.kind === 'bike' ? bikeWaits : needInstalling(n, entries))) add({ ...base, waits: true, pending: true, text: `Waits for ${names} to install` });
+          else info(`Needs ${names} first`);
+          break;
+        }
         case 'offline': info('Comes when their CoreMX is open'); break;
         case 'failed': case 'stalled': info(it.error ? `Couldn't get it: ${it.error}` : "Couldn't get it", 'err'); break;
         default: break;
       }
     }
-    const paid = (r.unavailable || []).filter((u) => /paid|store-protected/i.test(u.error || '')).length;
-    if (paid) rows.push({ rider: r.name || '', label: plural2(paid, 'paid item'), text: 'Paid items are not shared', cls: '' });
   }
   return rows;
 }
-const plural2 = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// Shows the rows in list and progress until nothing is pending or needs you; returns the final rows,
+// or null when stopped() (the window closed or the player skipped). sync() fetches the reports again
+// (while a paint waits for its model); extraRows() adds rows of the caller's own (the restore's bike).
+async function runGearWait({ list, progress, results, sync, stopped, extraRows = () => [], onDownloads = () => {}, skipLabel = 'Skip', doneText = 'All set.', bikeWaits = false, wantSync = () => false }) {
+  let rows = gearWaitRows(results, [], { bikeWaits }), all = rows, sig = '', lastSync = Date.now();
+  const draw = () => {
+    const s2 = JSON.stringify(all.map((r) => [r.key, r.text, r.cls, r.need, r.pct, r.pending]));
+    if (s2 === sig) return; sig = s2;
+    list.innerHTML = all.map((r, i) => `<div class="sr-row jg-row${r.cls ? ' jg-' + r.cls : ''}"><span class="jg-ico">${r.pending ? '<div class="spinner"></div>' : icon(r.cls === 'ok' ? 'check' : r.cls === 'err' ? 'x' : 'info')}</span>
+      <span class="sr-txt"><b>${esc(r.label)}</b><small>${r.rider ? esc(r.rider) + ' · ' : ''}${esc(r.text)}</small>${r.pct != null ? `<span class="jg-bar"><i style="width:${r.pct}%"></i></span>` : ''}</span>
+      ${r.button || (r.need === 'browser' ? `<button class="btn btn-sm btn-primary" data-jg-browser="${i}">${icon('external')}Open in browser</button>` : r.need === 'review' ? `<button class="btn btn-sm" data-jg-downloads>${icon('download')}Open Downloads</button>` : '')}</div>`).join('');
+    const pending = all.filter((r) => r.pending).length, needYou = all.filter((r) => r.need).length;
+    progress.innerHTML = pending ? `<div class="spinner"></div> Installing ${plural2(pending, 'item')}…${needYou ? ` · ${needYou} need${needYou === 1 ? 's' : ''} you` : ''}` : needYou ? `${plural2(needYou, 'item')} need${needYou === 1 ? 's' : ''} you. Do that, or click <b>${esc(skipLabel)}</b>.` : esc(doneText);
+  };
+  list.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-jg-browser]');
+    if (b) {
+      const r = all[Number(b.dataset.jgBrowser)]; b.disabled = true;
+      api.invoke('friendGear:browser', r.slot, r.name)
+        .then((ok) => { if (ok) toast('A browser window opened: click the download button there. It installs by itself.', 'info', 6000); else toast('CoreMX lost track of this download. Try again in a moment.', 'err', 6000); })
+        .catch((err) => toast(esc(cleanErr(err)), 'err', 6000));
+      return;
+    }
+    if (ev.target.closest('[data-jg-downloads]')) onDownloads();
+  });
+  while (!stopped()) {
+    // A paint waiting for its model: once the model is in, a new sync installs the paint.
+    if (Date.now() - lastSync > 5000 && (rows.some((r) => r.waits) || wantSync())) {
+      try { const fresh = await sync(); if (stopped()) return null; rows = gearWaitRows(fresh, rows, { bikeWaits }); } catch {}
+      lastSync = Date.now();
+    }
+    const tracked = rows.filter((r) => r.track);
+    let sts = [];
+    if (tracked.length) { try { sts = await api.invoke('friendGear:statuses', tracked.map((r) => ({ slot: r.slot, name: r.name }))); } catch {} }
+    if (stopped()) return null;
+    tracked.forEach((r, i) => Object.assign(r, judgeJoinGear(r, sts[i], Date.now())));
+    let extra = [];
+    try { extra = await extraRows(); } catch {}
+    if (stopped()) return null;
+    all = [...extra, ...rows];
+    draw();
+    if (!all.some((r) => r.pending || r.need)) return all;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return null;
+}
 // One tracked item's row from its friend-gear status (null: no fetch yet). Searching for over a minute
 // counts as failed. need: 'browser' (an Open in browser button) or 'review' (a choice in Downloads).
 function judgeJoinGear(row, st, now) {
@@ -688,8 +751,8 @@ function openLiveServer(s) {
   const m = modal({
     title: esc(s.name),
     body: ridersBody(),
-    foot: `${tl && !have ? `<button class="btn" data-live-mfind>${icon('search')}Get track</button>` : ''}<span class="grow"></span>${s.address ? '' : `<button class="btn" data-live-maddress>${icon('settings')}Set address</button>`}<button class="btn" data-close>Close</button>
-      ${s.address ? `<button class="btn btn-primary" data-live-mjoin>${icon('play')}Join</button>` : ''}`,
+    foot: `${tl && !have ? `<button class="btn" data-live-mfind>${icon('search')}Get track</button>` : ''}<span class="grow"></span>${s.address || s.private ? '' : `<button class="btn" data-live-maddress>${icon('settings')}Set address</button>`}<button class="btn" data-close>Close</button>
+      ${s.private ? `<button class="btn btn-primary" data-live-mjoin>${icon('key')}Join in MX Bikes</button>` : s.address ? `<button class="btn btn-primary" data-live-mjoin>${icon('play')}Join</button>` : ''}`,
   });
   m.addEventListener('click', (e) => { if (e.target.closest('[data-live-riders-toggle]')) { showAllRiders = !showAllRiders; $('.modal-body', m).innerHTML = ridersBody(); } });
   const f = $('[data-live-mfind]', m); if (f) f.addEventListener('click', () => { m.close(); findTrack(tl); });
@@ -1500,4 +1563,130 @@ async function addFriendsModal() {
     if (t.dataset.afTab === 'steam') showSteam(); else showCode();
   });
   showSteam();
+}
+
+// ---------- Restoring your last gear (a new or reset PC) ----------
+// main.js offers it once, on a PC whose rider wears only stock gear, when the service kept the outfit
+// your CoreMX last shared. Shown once setup is finished. Download & equip gets the bike (its OEM pack,
+// or Get Mods for a mod bike) and every item, waits for all of them (Open in browser where needed),
+// then puts them on your rider in the Rider tab as unapplied changes: Apply writes them to MX Bikes.
+const OEM_PACK_OF = (bike) => {
+  const m = String(bike || '').match(/^(MX\w*?|SM\w*?|EN\w*?|FR\w*?)OEM_/i);
+  if (!m) return null;
+  const p = m[1].toUpperCase();
+  return p.startsWith('SM') ? 'sm' : p.startsWith('EN') ? 'enduro' : p.startsWith('FR') ? 'freeride' : 'mx';
+};
+let gearRestoreOpen = false, gearRestoreBikeWatch = null;
+async function maybeOfferGearRestore() {
+  if (gearRestoreOpen || !S.env?.settings?.setupDone || $('#setup')) return;
+  let v;
+  try { v = await api.invoke('gearRestore:get'); } catch { return; }
+  if (!v || gearRestoreOpen || $('#setup')) return;
+  showGearRestore(v);
+}
+api.on('gearRestore:offer', () => maybeOfferGearRestore());
+
+function showGearRestore(v) {
+  gearRestoreOpen = true;
+  clearInterval(gearRestoreBikeWatch); gearRestoreBikeWatch = null;
+  const pack = OEM_PACK_OF(v.bike);
+  const bikeTitle = prettyBikeId(v.bikeName || v.bike);
+  const gear = (v.equipped || []).filter((e) => !e.stock && e.slot !== 'tyreBase' && e.value && e.value !== 'None');
+  const bikeButton = () => pack ? `<button class="btn btn-sm btn-primary" data-gr-pack>${icon('download')}Get ${esc(PACK_NAMES[pack] || 'OEM')} bikes</button>` : `<button class="btn btn-sm" data-gr-find>${icon('search')}Find in Get Mods</button>`;
+  let stop = false, waiting = false;
+  const m = modal({
+    title: `${icon('rider')} Welcome back${v.name ? ', ' + esc(v.name) : ''}`, size: 'sm',
+    onClose: () => { stop = true; gearRestoreOpen = false; if (waiting) toast('Finish it later: CoreMX asks again next time it starts. What has already installed stays.', 'info', 6000); },
+    body: `<p style="margin-top:0">CoreMX kept the gear you last used${v.at ? ` (${esc(timeAgo(v.at))})` : ''}. Download it and put it on your rider?</p>
+      <div class="set-card" style="margin:10px 0"><b>${esc(bikeTitle)}</b>${v.haveBike ? ` <span style="color:var(--ok)">${icon('check')} installed</span>` : ` <span style="color:var(--warn)">not installed</span>`}
+        <ul style="margin:6px 0 0 18px">${gear.map((e) => `<li>${esc(e.label)}: <span class="muted">${esc(String(e.value).replace(/_/g, ' '))}</span></li>`).join('') || '<li class="muted">Stock gear</li>'}</ul></div>
+      ${v.haveBike ? '' : `<div class="notice info">${icon('info')}<div>You don't have this bike yet. ${pack ? `It comes in the official ${esc(PACK_NAMES[pack] || 'OEM')} pack: CoreMX downloads just the bikes you're missing.` : 'It is a mod bike: find it in Get Mods.'} Its livery and gear wait for it.</div></div>`}
+      <p class="muted">CoreMX waits until every item is installed, then puts them on your rider in the Rider tab. Nothing changes in MX Bikes until you press Apply.</p>
+      <div class="sr-list"></div><div class="sr-progress muted" hidden></div>`,
+    foot: `<button class="btn" data-gr-no>No thanks</button><span class="grow"></span><button class="btn btn-primary" data-gr-go>${icon('download')}Download & equip</button>`,
+  });
+  const findBike = () => {
+    m.close();
+    S.getSrc = 'free'; S.browse.tab = 'all'; S.browse.query = v.bikeName || v.bike; S.browse.sort = 'relevance';
+    S.browse.posts = []; S.browse.page = 0; S.browse.totalPages = 1; S.browse.req = (S.browse.req || 0) + 1;
+    go('get');
+    toast('Install the bike, then CoreMX picks up your gear again.', 'info', 7000);
+    // Back to the restore once the bike is in (checked every 5 seconds while the offer stands).
+    gearRestoreBikeWatch = setInterval(async () => {
+      if (gearRestoreOpen) return;
+      const have = await api.invoke('gearRestore:haveBike').catch(() => false);
+      if (have) { clearInterval(gearRestoreBikeWatch); gearRestoreBikeWatch = null; maybeOfferGearRestore(); }
+    }, 5000);
+  };
+  m.addEventListener('click', (e) => {
+    if (e.target.closest('[data-gr-pack]')) { queueOpenLink({ type: 'oem', pack }); toast(`Getting the ${esc(PACK_NAMES[pack] || 'OEM')} bikes. Your gear waits for them here.`, 'info', 6000); }
+    if (e.target.closest('[data-gr-find]')) findBike();
+  });
+  $('[data-gr-no]', m).addEventListener('click', () => {
+    api.invoke('gearRestore:finish', 'dismissed').catch(() => {});
+    m.close();
+    toast('OK. CoreMX won\'t ask again on this PC.', 'info', 4000);
+  });
+  $('[data-gr-go]', m).addEventListener('click', async (e) => {
+    waiting = true;
+    const goBtn = e.target.closest('[data-gr-go]'); goBtn.disabled = true; goBtn.innerHTML = '<div class="spinner"></div>Waiting for gear…';
+    const no = $('[data-gr-no]', m); no.textContent = 'Finish later'; no.replaceWith(no.cloneNode(true));
+    $('[data-gr-no]', m).addEventListener('click', () => m.close());
+    $('.modal-head h3', m).innerHTML = `${icon('rider')} Getting your gear`;
+    const p = $('.sr-progress', m); p.hidden = false; p.innerHTML = '<div class="spinner"></div> Checking your gear…';
+    const sync = () => api.invoke('gearRestore:sync');
+    let results;
+    try { results = await sync(); } catch (err) { if (!stop) { toast(esc(cleanErr(err)), 'err', 6000); m.close(); } return; }
+    if (stop) return;
+    // The bike: installed, its pack downloading, or a button to get it. When it arrives, sync again
+    // so its livery installs (and gear that came with it counts).
+    let hadBike = v.haveBike, bikeArrived = false;
+    const extraRows = async () => {
+      const have = await api.invoke('gearRestore:haveBike').catch(() => hadBike);
+      if (have && !hadBike) bikeArrived = true;
+      hadBike = have;
+      const base = { key: 'bike', label: bikeTitle, rider: '' };
+      if (have) return [{ ...base, cls: 'ok', text: 'Bike installed' }];
+      const job = [...S.jobs.values()].find((j) => pack && j.packId === pack && !['done', 'error', 'cancelled'].includes(j.status));
+      if (job) {
+        const pct = job.total > 0 ? Math.round(Math.min(1, (job.received || 0) / job.total) * 100) : null;
+        return [{ ...base, pending: true, pct, text: `Getting the ${PACK_NAMES[pack] || 'OEM'} bikes${pct == null ? '…' : ` ${pct}%`}` }];
+      }
+      return [{ ...base, need: 'bike', cls: 'warn', text: "You don't have this bike yet", button: bikeButton() }];
+    };
+    const rows = await runGearWait({
+      list: $('.sr-list', m), progress: p, results, sync, stopped: () => stop, extraRows, bikeWaits: true,
+      wantSync: () => { const was = bikeArrived; bikeArrived = false; return was; },
+      skipLabel: 'Finish later', doneText: 'All set. Putting it on your rider…',
+      onDownloads: () => { m.close(); go('downloads'); toast('Make the choice there. CoreMX asks about your gear again next time it starts.', 'info', 7000); },
+    });
+    if (!rows || stop) return;
+    await equipRestoredGear(v, rows);
+    waiting = false;
+    m.close();
+  });
+}
+
+// Puts the restored outfit on your rider (Rider tab, as unapplied changes for that bike). A slot
+// whose item didn't install keeps what you have.
+async function equipRestoredGear(v, rows) {
+  const failed = new Set(rows.filter((r) => r.slot && r.cls !== 'ok' && !r.bikeItem).map((r) => r.slot));
+  const changes = {};
+  for (const e of v.equipped || []) {
+    if (e.slot === 'tyreBase' || failed.has(e.slot)) continue;
+    changes[e.slot] = e.slot === 'protection' && e.value === 'None' ? '' : e.value || '';
+  }
+  let target = v.profile;
+  if (!target) { try { target = (await api.invoke('rider:profiles')).last; } catch {} }
+  if (!target) {
+    toast('Your gear is installed. Start MX Bikes once to make your rider; CoreMX then puts it on.', 'info', 9000);
+    return;   // still offered: equipped next time, with everything already installed
+  }
+  const R = S.rider;
+  R.profile = target; R.bike = v.bike; R.bikes = null; R.lo = null;
+  R.drafts[`${target}|${v.bike}`] = changes; R.selectionDirty = true; R.saveState = 'Preview changes';
+  await api.invoke('gearRestore:finish', 'equipped').catch(() => {});
+  go('rider');
+  const skipped = [...failed].length;
+  toast(`Your gear is on your rider. Press <b>Apply</b> to put it in MX Bikes.${skipped ? ` ${skipped} item${skipped === 1 ? '' : 's'} couldn't be installed and kept what you had.` : ''}`, 'ok', 9000);
 }

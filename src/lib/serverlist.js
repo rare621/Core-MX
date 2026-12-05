@@ -1,7 +1,9 @@
 // Server addresses from the game's own server list. The CoreMX presence plugin copies the list
 // MX Bikes downloads for Multiplayer and writes mxbm_servers.txt next to the game profiles:
 //   coremx-serverlist 1 <unix ms>
-//   <ipv4>:<port>\t<name>
+//   <ipv4>:<port>\t<name>[\tprivate]
+// "private": the game lists it as needing a password (plugin 2026-12 and later), so joining it from
+// CoreMX, which has no password to give, times out; it is joined through MX Bikes' Multiplayer.
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -18,12 +20,25 @@ function parse(text) {
   const seen = new Set();
   const servers = [];
   for (const l of lines.slice(1)) {
-    const m = l.match(/^(\d{1,3}(?:\.\d{1,3}){3}:\d{1,5})\t(.*)$/);
+    const m = l.match(/^(\d{1,3}(?:\.\d{1,3}){3}:\d{1,5})\t([^\t]*)(?:\t(.*))?$/);
     if (!m || seen.has(m[1])) continue;
     seen.add(m[1]);
-    servers.push({ address: m[1], name: m[2].trim() || m[1] });
+    const flags = String(m[3] || '').split(/\s+/);
+    servers.push({ address: m[1], name: m[2].trim() || m[1], ...(flags.includes('private') ? { private: true } : {}) });
   }
   return { at: Number(head[1]), servers };
+}
+
+// Whether the game's list marks this server private: by its address, else by a name only one
+// listed server has. null when the list doesn't have it (not seen, or several with that name).
+function isPrivate(list, { address, name } = {}) {
+  if (!list) return null;
+  const byAddr = address && list.servers.find((s) => s.address === address);
+  if (byAddr) return !!byAddr.private;
+  const key = String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!key) return null;
+  const named = list.servers.filter((s) => s.name.replace(/\s+/g, ' ').trim().toLowerCase() === key);
+  return named.length === 1 ? !!named[0].private : null;
 }
 
 // The latest list, or null when there is none or it is older than 6 hours.
@@ -46,4 +61,4 @@ function frostmodInstalled(installDir) {
   try { return fs.statSync(path.join(installDir, 'plugins', 'frostmod.dlo')).isFile(); } catch { return false; }
 }
 
-module.exports = { LIST, listPath, parse, read, frostmodInstalled };
+module.exports = { LIST, listPath, parse, read, isPrivate, frostmodInstalled };

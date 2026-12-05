@@ -28,3 +28,16 @@ test('FrostMod is only detected, never removed', async (t) => {
   assert.equal(serverList.removeBundledFrostmod, undefined, 'no code path deletes it');
   assert.equal(await fs.readFile(path.join(root, 'plugins', 'frostmod.dlo'), 'utf8'), 'their plugin');
 });
+
+// The plugin marks servers the game lists as needing a password (record +0x78 == 1).
+test('private servers are read from the list, by address or by a unique name', () => {
+  const list = serverList.parse('coremx-serverlist 1 5\n1.2.3.4:54210\tLocked Up\tprivate\n5.6.7.8:54210\tOpen House\n9.9.9.9:1\tTwin\tprivate\n9.9.9.8:1\tTwin\n');
+  assert.deepEqual(list.servers[0], { address: '1.2.3.4:54210', name: 'Locked Up', private: true });
+  assert.deepEqual(list.servers[1], { address: '5.6.7.8:54210', name: 'Open House' });
+  assert.equal(serverList.isPrivate(list, { address: '1.2.3.4:54210' }), true);
+  assert.equal(serverList.isPrivate(list, { name: '  locked   up ' }), true, 'by name when the row has no address');
+  assert.equal(serverList.isPrivate(list, { address: '5.6.7.8:54210', name: 'Locked Up' }), false, 'the address wins');
+  assert.equal(serverList.isPrivate(list, { name: 'Twin' }), null, 'two servers share the name');
+  assert.equal(serverList.isPrivate(list, { name: 'Elsewhere' }), null);
+  assert.equal(serverList.isPrivate(null, { name: 'Locked Up' }), null);
+});

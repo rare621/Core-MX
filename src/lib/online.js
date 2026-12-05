@@ -131,7 +131,7 @@ function putFile(target, buf, onBytes = () => {}, idleMs = 2 * 60 * 1000) {
 const JOIN_WINDOW = 5 * 60 * 1000; // a server we see within 5 min of an app join gets that join's address
 const ADMIN_STEAM_ID = '76561198098586128';
 
-function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, steamId, steamName, currentOutfit, haveMod, resolveServerAddress = async () => null, defaultUrl, previousServiceUrls = [], onChange, onInstalled = () => {}, findGear = () => {}, gearStatus = () => null, gearStillMissing = () => {}, portMapper = null, firewall = null }) {
+function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, steamId, steamName, currentOutfit, haveMod, resolveServerAddress = async () => null, serverPrivate = async () => false, holdShare = () => false, defaultUrl, previousServiceUrls = [], onChange, onInstalled = () => {}, findGear = () => {}, gearStatus = () => null, gearStillMissing = () => {}, portMapper = null, firewall = null }) {
   let current = null;        // parsed plugin state, or null
   const liveAddresses = new Map(); // retain a known endpoint while the same live row exists
   let gameRunning = false, pluginUpdating = false, pluginLoaded = null;
@@ -498,6 +498,9 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
       const sameWorld = current?.inEvent && current.server === next.server && current.pid === next.pid && current.trackId === next.trackId;
       next.serverAddress = resolved || known[next.server] || (sameWorld ? current.serverAddress : null) || null;
       next.serverAddressSource = fromGame ? 'game' : resolved ? 'browser' : known[next.server] ? 'saved' : sameWorld ? current.serverAddressSource : null;
+      // Your game's server list says it needs a password: reported, so the Online list tells others
+      // to join it through MX Bikes (CoreMX has no password to give the game).
+      next.serverPrivate = await serverPrivate(next.serverAddress, next.server).catch(() => false) === true;
       const recent = store.get('recentServers') || [];
       const previous = recent.find((s) => s.name.toLowerCase() === next.server.toLowerCase());
       if (!previous || current?.server !== next.server || previous.address !== next.serverAddress || Date.now() - previous.at > 10 * 60 * 1000) {
@@ -550,6 +553,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
       riderName, riderProfile,
       // This app's plugin notices when the server is gone (silence check), so the service may list it.
       connCheck: pluginChecksConnection(),
+      ...(!hosting && s.inEvent && s.serverPrivate ? { serverPrivate: true } : {}),
       // The name MX Bikes shows for you on the server (read from the game by the plugin).
       gameName: s.inEvent ? String(s.rider || '').slice(0, 64) : '',
       // Race number and bike in game, so other CoreMX users can find this rider in their game
@@ -974,7 +978,9 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
       // In a session, share the gear for the bike you are riding (your profile keeps gear per bike;
       // its "current bike" can be another one), so riders on your server can apply it.
       const o = await currentOutfit(current?.inEvent && current.bikeId ? current.bikeId : null);
-      if (o) {
+      // A new or reset PC that may restore your last gear doesn't share its stock outfit until you've
+      // chosen (sharing would replace the gear the service kept for you).
+      if (o && !holdShare()) {
         const shared = await paintsync.share({ call, modsDir: modsDir(), prof: o.prof, bike: o.bike, bikeName: o.bikeName, appearance: o.appearance, protectedPaths: o.protectedPaths || [], stockPkz: o.stockPkz || null, sourceFor: o.sourceFor, linkFor: (it, cur, bike) => linkFor(it, cur, bike, o.ownLink), onProgress: progress });
         paint.shared = shared.items; paint.unavailable = shared.unavailable;
         // v30: what you wear that friends can't get yet (no MXB Mods download with this exact file, or
@@ -1059,6 +1065,26 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
       noteDownloads(results);
       return results;
     } finally { paint.busy = false; paint.progress = null; onChange(status()); }
+  }
+  // ---------- your own last gear (a new or reset PC) ----------
+  // v33: the outfit your CoreMX last shared, from whichever of your PCs; null for a new user,
+  // { unsupported: true } from an older service.
+  async function myLoadout() {
+    if (!cfg().token) throw new Error('not signed in');   // checked again once you are
+    const health = await call('GET', '/v1/health');
+    if (!(health.features || []).includes('my-loadout')) return { unsupported: true };   // service before v33
+    return (await call('GET', '/v1/myloadout')).loadout || null;
+  }
+  // Installs that outfit the way gear from riders on a server is installed: each item from the MXB
+  // Mods download it came from (models are looked up too). Returns the report, as syncServerRiders.
+  async function syncOwnLoadout(lo) {
+    if (!lo) return [];
+    if (paintRun) await paintRun.catch(() => {});
+    const received = { ...(cfg().received || {}) };
+    const results = await paintsync.fetchFriends({ call, modsDir: modsDir(), received, have: haveMod, viaPage, preloaded: [lo], onProgress: () => {} });
+    if (results.some((p) => p.items.some((it) => it.state === 'downloaded'))) await onInstalled();
+    noteDownloads(results);
+    return results;
   }
   // ---------- live looks ----------
   // While you ride on a server, other CoreMX users there are shown in your game with their own gear:
@@ -1164,7 +1190,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     return result;
   }
 
-  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signOut, account, signOutDevice, setBio, useDevice, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
+  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signOut, account, signOutDevice, setBio, useDevice, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, myLoadout, syncOwnLoadout, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
     notifications: () => call('GET', '/v1/notifications'),
     shareMod: (to, postId, title) => call('POST', '/v1/modshare', { to, postId, title }),
     readNotification: (id) => call('POST', '/v1/notifications/read', { id }),

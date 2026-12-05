@@ -30,7 +30,7 @@ const loadout = (bike) => ({ bike, items: [], equipped: [{ slot: 'helmet', label
 test('two PCs: only the active one publishes; launching the game takes over; Use this PC; old apps always publish', async (t) => {
   const { base, call } = await service(t);
   const health = (await call(null, '/v1/health')).data;
-  assert.equal(health.version, 32);
+  assert.equal(health.version, 33);
   assert.ok(health.features.includes('devices') && health.features.includes('bios'));
   const a = (await steam.signIn(base, ID, { name: 'Rider' })).token, b = (await steam.signIn(base, ID, { name: 'Rider' })).token;
   const f = (await steam.signIn(base, FRIEND, { name: 'Friend' })).token;

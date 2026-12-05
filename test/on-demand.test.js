@@ -223,3 +223,30 @@ test('servers only older apps report are not listed', async (t) => {
   await current('POST', '/v1/presence', on({ connCheck: true }));
   assert.equal(await listed(), true, 'a current app is on it');
 });
+
+// A rider whose game lists their server as needing a password reports it; the row says private.
+test('a server listed as private in a rider game is marked private', async (t) => {
+  const { reg } = await service(t);
+  const rider = await reg(4, 'PrivRider'), viewer = await reg(5, 'PrivViewer');
+  const on = (extra = {}) => ({ state: { inGame: true, inEvent: true, server: 'Locked Up', trackId: 'T', riders: [], connCheck: true, ...extra } });
+  const row = async () => (await viewer.c('GET', '/v1/servers')).servers.find((s) => s.name === 'Locked Up');
+  await rider.c('POST', '/v1/presence', on());
+  assert.equal((await row()).private, undefined);
+  await rider.c('POST', '/v1/presence', on({ serverPrivate: true }));
+  assert.equal((await row()).private, true);
+  assert.ok((await viewer.c('GET', '/v1/health')).features.includes('private-servers'));
+});
+
+// A new or reset PC asks for the outfit your CoreMX last shared (v33); a new user has none.
+test('your own last outfit is kept for a new PC; nobody else gets it this way', async (t) => {
+  const { reg } = await service(t);
+  const me = await reg(6, 'Restorer'), fresh = await reg(7, 'Newcomer');
+  const a = paint(7);
+  await me.c('POST', '/v1/loadout', { bike: 'MX1OEM_2024_KTM', bikeName: 'KTM', items: [item(a, 'suitPaint')], equipped: [{ slot: 'suitPaint', label: 'Kit', value: 'suitPaint', state: 'shared' }], unavailable: [], onDemand: true });
+  const mine = (await me.c('GET', '/v1/myloadout')).loadout;
+  assert.equal(mine.bike, 'MX1OEM_2024_KTM');
+  assert.equal(mine.items.length, 1); assert.equal(mine.items[0].sha256, item(a, 'suitPaint').sha256);
+  assert.equal(mine.equipped[0].value, 'suitPaint');
+  assert.equal((await fresh.c('GET', '/v1/myloadout')).loadout, null);
+  assert.ok((await fresh.c('GET', '/v1/health')).features.includes('my-loadout'));
+});

@@ -742,11 +742,12 @@ static void stunStop(void) {
 /* ===================== Server addresses from the game's server list =====================
  * When Multiplayer is open, the game keeps its server list as an array: pointer at RVA 0x5985D8,
  * int32 count at RVA 0x5985E0, records of 0x1D8 bytes (01, IPv4-mapped IPv6 address from +0x0B,
- * port big-endian at +0x11, name at +0x26). The list arrives from the master server in batches and
+ * port big-endian at +0x11, name at +0x26, max riders int32 +0x68, riders int32 +0x6C, 1 when it
+ * needs a password int32 +0x78, location +0x80). The list arrives from the master server in batches and
  * is rebuilt as you browse, so addresses are collected into an address book (each kept 6 hours
  * after it was last seen, at most 1000) and written to mxbm_servers.txt for CoreMX:
  *   coremx-serverlist 1 <unix ms>
- *   <ipv4>:<port>\t<name>
+ *   <ipv4>:<port>\t<name>[\tprivate]
  * The array belongs to the game's UI thread and can be freed or moved at any moment, so it is
  * copied with ReadProcessMemory, which fails instead of faulting. Only on this game build (the
  * Missing Track signatures match). Reads only; nothing is written to the game. */
@@ -756,7 +757,7 @@ static void stunStop(void) {
 #define SRV_MAX_ROWS  4096
 #define BOOK_MAX      1000
 #define BOOK_TTL_MS   (6ULL * 3600 * 1000)
-typedef struct { char addr[24]; char name[64]; unsigned long long seen; } SrvEntry;
+typedef struct { char addr[24]; char name[64]; int priv; unsigned long long seen; } SrvEntry;
 static SrvEntry g_book[BOOK_MAX];
 static int g_bookN = 0;
 static HANDLE g_srvThread = 0;
@@ -768,29 +769,31 @@ static int srvCopy(const void *from, void *to, size_t n) {
 }
 
 /* Adds or refreshes one row. Returns 1 if the book changed in a way worth writing. */
-static int bookPut(const char *addr, const char *name, unsigned long long now) {
+static int bookPut(const char *addr, const char *name, int priv, unsigned long long now) {
   int i, oldest = 0;
   for (i = 0; i < g_bookN; i++) {
     if (strcmp(g_book[i].addr, addr) == 0) {
-      int renamed = strcmp(g_book[i].name, name) != 0;
-      if (renamed) copy(g_book[i].name, name, sizeof g_book[i].name);
+      int changed = strcmp(g_book[i].name, name) != 0 || g_book[i].priv != priv;
+      if (changed) copy(g_book[i].name, name, sizeof g_book[i].name);
+      g_book[i].priv = priv;
       g_book[i].seen = now;
-      return renamed;
+      return changed;
     }
   }
   if (g_bookN < BOOK_MAX) i = g_bookN++;
   else { for (i = 1; i < g_bookN; i++) if (g_book[i].seen < g_book[oldest].seen) oldest = i; i = oldest; }
   copy(g_book[i].addr, addr, sizeof g_book[i].addr);
   copy(g_book[i].name, name, sizeof g_book[i].name);
+  g_book[i].priv = priv;
   g_book[i].seen = now;
   return 1;
 }
 
 static void bookWrite(unsigned long long now) {
-  static char o[BOOK_MAX * 96 + 64];
+  static char o[BOOK_MAX * 104 + 64];
   size_t at = (size_t)sprintf(o, "coremx-serverlist 1 %llu\n", now);
   int i;
-  for (i = 0; i < g_bookN; i++) at += (size_t)sprintf(o + at, "%s\t%s\n", g_book[i].addr, g_book[i].name);
+  for (i = 0; i < g_bookN; i++) at += (size_t)sprintf(o + at, "%s\t%s%s\n", g_book[i].addr, g_book[i].name, g_book[i].priv ? "\tprivate" : "");
   writeSmall("mxbm_servers.txt", o);
 }
 
@@ -826,7 +829,7 @@ static DWORD WINAPI serverListThread(LPVOID unused) {
         name[k] = 0;
         if (!name[0]) continue;
         sprintf(addr, "%u.%u.%u.%u:%u", r[0x0D], r[0x0E], r[0x0F], r[0x10], port);
-        dirty |= bookPut(addr, name, now);
+        dirty |= bookPut(addr, name, *(const int *)(r + 0x78) == 1, now);
       }
     }
     for (i = 0; i < g_bookN; ) {

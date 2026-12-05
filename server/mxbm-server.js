@@ -36,7 +36,7 @@ function warnStore(size) {
   storeWarnedAt = Date.now();
   console.warn(`Synced file storage is ${Math.round(100 * size / MAX_STORE)}% full (${(size / 1073741824).toFixed(1)} of ${(MAX_STORE / 1073741824).toFixed(0)} GB). Raise --maxstore in start-server.cmd before it fills up.`);
 }
-const VERSION = 32;
+const VERSION = 33;
 const ADMIN_STEAM_ID = '76561198098586128';
 // Sign in with Steam (OpenID 2.0): Steam itself confirms which account signs in, so nobody can claim
 // someone else's Steam ID. --steamopenid points elsewhere only for tests. --openregister yes keeps the
@@ -465,7 +465,7 @@ function presenceView(id, viewer = []) {
 
 // ---------- routes ----------
 const routes = {
-  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks', 'devices', 'bios'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
+  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks', 'devices', 'bios', 'private-servers', 'my-loadout'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
 
   // Old apps (before Sign in with Steam) claimed a Steam ID without proof. Closed unless
   // --openregister yes; accounts made this way are not verified.
@@ -511,6 +511,8 @@ const routes = {
       riderName: str(s.riderName, 40), riderProfile: str(s.riderProfile, 64), gameName: str(s.gameName, 64),
       // The app and its plugin notice when the server is gone (see /v1/servers).
       connCheck: s.connCheck === true,
+      // Their game's server list says this server needs a password (see GET /v1/servers: private).
+      serverPrivate: s.serverPrivate === true,
       // Race number and bike in game: other CoreMX users on the server find this rider by them (live looks).
       raceNumber: Number.isInteger(s.raceNumber) && s.raceNumber > 0 && s.raceNumber < 100000 ? s.raceNumber : null, bikeId: str(s.bikeId, 64),
       session: s.inEvent && Number.isInteger(s.session) && s.session >= 0 && s.session <= 7 ? s.session : null,
@@ -667,7 +669,8 @@ const routes = {
         });
         const at = addressFor(s, viewer);
         // id: this row (servers can share a name); the app finds the same row again by it.
-        return { checked: SHOW_OLD_APPS || reporters.some(({ presence: p }) => p.state.connCheck), id: s.key, name: s.name, address: at.address, sameNetwork: at.sameNetwork, hosted: !!s.hosted, addressObserved: !!(s.hosted && s.observedAddress), trackId: s.trackId, trackName: s.trackName, session: s.session ?? null, riders, categories: s.categories, lastSeen: s.lastSeen, reporters: (s.seenBy || []).length };
+        // private: a rider on it whose game lists it as needing a password; join it through MX Bikes.
+        return { checked: SHOW_OLD_APPS || reporters.some(({ presence: p }) => p.state.connCheck), ...(reporters.some(({ presence: p }) => p.state.serverPrivate) ? { private: true } : {}), id: s.key, name: s.name, address: at.address, sameNetwork: at.sameNetwork, hosted: !!s.hosted, addressObserved: !!(s.hosted && s.observedAddress), trackId: s.trackId, trackName: s.trackName, session: s.session ?? null, riders, categories: s.categories, lastSeen: s.lastSeen, reporters: (s.seenBy || []).length };
       })
       .filter((row) => row.checked).map(({ checked, ...row }) => row)
       .sort((a, b) => b.riders.length - a.riders.length || b.lastSeen - a.lastSeen);
@@ -881,6 +884,13 @@ const routes = {
     save();
     // v30: no uploads. `missing` stays empty, so older apps never upload either.
     return [200, { ok: true, missing: [] }];
+  },
+  // v33: your own last shared outfit (from whichever of your PCs last published it), so a new or reset
+  // PC can offer to download and equip it again. null for a new user.
+  'GET /v1/myloadout': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    const lo = me.user.loadout;
+    return [200, { loadout: lo ? { id: me.id, name: me.user.name, ...lo, items: itemsFor(me.user, true) } : null }];
   },
   // Outfits of mutual friends.
   'GET /v1/loadouts': async (req, body, me) => {

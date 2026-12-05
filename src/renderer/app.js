@@ -3365,6 +3365,7 @@ document.addEventListener('click', async (e) => {
   $('#setup').remove();
   go('home');
   if (S.env.modsFound) { await rescan(true); setTimeout(backgroundImages, 1000); }
+  setTimeout(() => maybeOfferGearRestore(), 1500);
 });
 
 // ---------- installed / updates ----------
@@ -4148,6 +4149,8 @@ function updateFor(postId, modified) {
   }).catch(() => {}), 2500);
   if (!S.env.settings.setupDone) openSetup(0);
   else if (S.env.modsFound) setTimeout(backgroundImages, 1500);
+  // Your last gear on a new or reset PC (live.js): only once setup is done and the main pages show.
+  setTimeout(() => maybeOfferGearRestore(), 2000);
   // Links are delivered only after environment, jobs and installed content are ready.
   for (const link of await api.invoke('deeplink:ready')) queueOpenLink(link);
 })();

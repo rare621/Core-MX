@@ -23,3 +23,33 @@ test('join window: each item says where it is, and which ones need you', () => {
   assert.equal(judge({}, { state: 'failed', error: 'Not in that download' }, t0).cls, 'err');
   assert.equal(judge({}, { state: 'installed' }, t0).text, 'Installed');
 });
+
+// The rows: paints and models (helmet, boots...), and a paint waiting for its model. In the gear
+// restore a livery waits for its bike too (bikeWaits).
+const rowsSrc = src.slice(src.indexOf('const plural2 ='), src.indexOf('// Shows the rows in list and progress'));
+const gearWaitRows = vm.runInNewContext(`const prettyBikeId = (x) => x; const needInstalling = (n) => n.kind === 'helmet'; ${body}; ${rowsSrc}; gearWaitRows`);
+test('join window and gear restore list models too, and paints that wait for them', () => {
+  const report = [{
+    id: 'u1', name: 'Zap', bike: 'MX1OEM_2024_KTM', bikeName: 'KTM',
+    equipped: [{ slot: 'helmet', value: 'airoh_aviator' }, { slot: 'helmetPaint', value: 'zap_lid' }, { slot: 'boots', value: 'paid_boots' }, { slot: 'bikePaint', value: 'zap_ktm' }],
+    items: [
+      { slot: 'helmetPaint', label: 'Helmet paint: zap_lid', value: 'zap_lid', state: 'waitsfor', needs: [{ kind: 'helmet', name: 'airoh_aviator' }] },
+      { slot: 'bikePaint', label: 'Bike livery: zap_ktm', value: 'zap_ktm', state: 'waitsfor', needs: [{ kind: 'bike', name: 'MX1OEM_2024_KTM' }] },
+    ],
+    unavailable: [
+      { slot: 'helmet', state: 'unavailable', find: { state: 'installing', jobState: 'downloading', progress: 0.5 } },
+      { slot: 'boots', state: 'unavailable', error: 'Paid: not shared' },
+      { slot: 'tyres', state: 'unavailable', included: 'bike', label: 'Tyres: oem' },
+    ],
+  }];
+  const rows = gearWaitRows(report);
+  const by = (slot) => rows.find((r) => r.slot === slot);
+  assert.equal(by('helmet').track, true); assert.equal(by('helmet').text, 'Downloading 50%');
+  assert.equal(by('helmetPaint').waits, true, 'the paint waits for its helmet');
+  assert.equal(by('bikePaint').pending, undefined, 'joining: a livery for a bike you lack is not waited for');
+  assert.equal(by('boots').pending, undefined); assert.match(by('boots').text, /Paid/);
+  assert.equal(by('tyres').bikeItem, true);
+  assert.equal(gearWaitRows(report, [], { bikeWaits: true }).find((r) => r.slot === 'bikePaint').waits, true, 'restore: the livery waits for the bike');
+  const later = gearWaitRows(report, rows.map((r) => ({ ...r, since: 5 })));
+  assert.equal(later.find((r) => r.slot === 'helmet').since, 5, 'a row keeps its start time across syncs');
+});
