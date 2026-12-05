@@ -920,7 +920,7 @@ async function renderFriends(c) {
     S.live.showAllFriends, S.friends.some((f) => !live.has(f.code)) && S.live.friendsLoading,
     (S.live.friends || []).map((f) => [f.id, f.status, f.online, f.online ? 0 : f.lastSeen, f.server, f.trackName, f.trackId, f.session, f.inEvent, f.inGame, f.address, f.avatar]),
     st?.service?.connected, st?.service?.name, st?.service?.error, st?.service?.verified, st?.service?.signingIn, st?.service?.needsSignIn, st?.service?.defaultUrl, st?.service?.share,
-    st?.serverShare, st?.plugin?.available, st?.plugin?.installed, st?.plugin?.needsUpdate,
+    st?.serverShare, st?.gameSettings, st?.plugin?.available, st?.plugin?.installed, st?.plugin?.needsUpdate,
     st?.paintSync?.enabled, st?.paintSync?.error,
     st?.paintSync?.received, st?.paintSync?.friends, st?.paintSync?.unlinked, steam.name, steam.avatarData,
   ]);
@@ -976,7 +976,7 @@ async function renderFriends(c) {
 async function renderSync(c) {
   const st = await liveStatus(), ps = st?.paintSync || {}, connected = !!st?.service.connected;
   if (c.id === 'content' && !(S.view === 'online' && S.onlineTab === 'friends')) return;
-  c.innerHTML = `<div class="view"><div class="main"><div class="toolbar"><h2>Online</h2>${onlineTabs()}</div><div class="scroller"><div class="fr-page"><div class="section-title">Sync settings</div>${setupCardHtml(st, 'friends')}<div class="fr-settings"><label class="fr-set"><span><b>Automatic outfit sync</b><span class="muted">Checks every minute for changes to equipped gear and bike paint. Identical files are skipped.</span></span><span class="toggle"><input type="checkbox" id="paintSync" ${ps.enabled ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my riding status</b><span class="muted">Friends who added you back can see your game and server.</span></span><span class="toggle"><input type="checkbox" id="liveShare" ${st?.service.share !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my gear with riders on my server</b><span class="muted">Other app users on the same server can download your free gear and livery when they join, so they see you as you are. Paid items are never shared.</span></span><span class="toggle"><input type="checkbox" id="serverShare" ${st?.serverShare !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><div class="fr-set"><span><b>${ps.busy ? 'Checking equipped files…' : ps.at ? `Last synced ${esc(timeAgo(ps.at))}` : 'No sync completed yet'}</b><span class="muted">${ps.error ? esc(ps.error) : 'Only currently equipped gear and the selected bike paint are shared.'}</span></span><button class="btn" data-act="paint-now" ${!connected || ps.busy ? 'disabled' : ''}>Sync now</button></div><div class="fr-set"><span><b>Delete synced gear not used for</b><span class="muted">Each file counts from the last time a friend or a rider on your server needed it. Never while MX Bikes is running; files go to the Recycle Bin.</span></span><select class="input" id="syncedKeep" style="width:auto">${[[7, '1 week'], [14, '2 weeks'], [30, '1 month'], [90, '3 months'], [0, 'Never']].map(([d, l]) => `<option value="${d}" ${Number(S.env?.settings?.syncedKeepDays ?? 30) === d ? 'selected' : ''}>${l}</option>`).join('')}</select></div>${ps.received ? `<div class="fr-set"><span><b>Files downloaded from friends</b><span class="muted">${ps.received} managed files</span></span><button class="btn btn-danger" data-act="paint-remove">Remove downloaded files…</button></div>` : ''}</div><p class="muted">Open friends and their gear from your Steam account at the bottom left.</p><div class="friends-sync-overlay" id="friendsSyncOverlay">${friendProgressHtml()}</div></div></div></div></div>`;
+  c.innerHTML = `<div class="view"><div class="main"><div class="toolbar"><h2>Online</h2>${onlineTabs()}</div><div class="scroller"><div class="fr-page"><div class="section-title">Sync settings</div>${setupCardHtml(st, 'friends')}<div class="fr-settings">${gameSettingsSetHtml(st)}<label class="fr-set"><span><b>Automatic outfit sync</b><span class="muted">Checks every minute for changes to equipped gear and bike paint. Identical files are skipped.</span></span><span class="toggle"><input type="checkbox" id="paintSync" ${ps.enabled ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my riding status</b><span class="muted">Friends who added you back can see your game and server.</span></span><span class="toggle"><input type="checkbox" id="liveShare" ${st?.service.share !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my gear with riders on my server</b><span class="muted">Other app users on the same server can download your free gear and livery when they join, so they see you as you are. Paid items are never shared.</span></span><span class="toggle"><input type="checkbox" id="serverShare" ${st?.serverShare !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><div class="fr-set"><span><b>${ps.busy ? 'Checking equipped files…' : ps.at ? `Last synced ${esc(timeAgo(ps.at))}` : 'No sync completed yet'}</b><span class="muted">${ps.error ? esc(ps.error) : 'Only currently equipped gear and the selected bike paint are shared.'}</span></span><button class="btn" data-act="paint-now" ${!connected || ps.busy ? 'disabled' : ''}>Sync now</button></div><div class="fr-set"><span><b>Delete synced gear not used for</b><span class="muted">Each file counts from the last time a friend or a rider on your server needed it. Never while MX Bikes is running; files go to the Recycle Bin.</span></span><select class="input" id="syncedKeep" style="width:auto">${[[7, '1 week'], [14, '2 weeks'], [30, '1 month'], [90, '3 months'], [0, 'Never']].map(([d, l]) => `<option value="${d}" ${Number(S.env?.settings?.syncedKeepDays ?? 30) === d ? 'selected' : ''}>${l}</option>`).join('')}</select></div>${ps.received ? `<div class="fr-set"><span><b>Files downloaded from friends</b><span class="muted">${ps.received} managed files</span></span><button class="btn btn-danger" data-act="paint-remove">Remove downloaded files…</button></div>` : ''}</div><p class="muted">Open friends and their gear from your Steam account at the bottom left.</p><div class="friends-sync-overlay" id="friendsSyncOverlay">${friendProgressHtml()}</div></div></div></div></div>`;
   $('#paintSync', c)?.addEventListener('change', async (e) => { S.live.status = await api.invoke('online:paintSync', e.target.checked); renderSync(c); });
   $('#syncedKeep', c)?.addEventListener('change', async (e) => { S.env = await api.invoke('settings:set', { syncedKeepDays: Number(e.target.value) }); toast(Number(e.target.value) ? 'Unused synced gear will be cleaned up' : 'Synced gear is kept', 'ok', 2000); });
   $('#liveShare', c)?.addEventListener('change', async (e) => { S.live.status = await api.invoke('online:share', e.target.checked); renderSync(c); });
@@ -995,7 +995,7 @@ function friendSyncTabHtml(st) {
 }
 function friendSettingsList(st) {
   const ps = st?.paintSync || {}, connected = !!st?.service.connected;
-  return `<div class="fr-settings"><label class="fr-set"><span><b>Automatic outfit sync</b><span class="muted">Checks every minute for changes to equipped free gear and bike paint. Identical files are skipped.</span></span><span class="toggle"><input type="checkbox" id="paintSync" ${ps.enabled ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my riding status</b><span class="muted">Friends who added you back can see your game and server.</span></span><span class="toggle"><input type="checkbox" id="liveShare" ${st?.service.share !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my gear with riders on my server</b><span class="muted">Other app users on the same server can download your free gear and livery when they join, so they see you as you are. Paid items are never shared.</span></span><span class="toggle"><input type="checkbox" id="serverShare" ${st?.serverShare !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><div class="fr-set"><span><b data-sync-label>${esc(syncLabel(ps))}</b><span class="muted">${ps.error ? esc(ps.error) : 'Paid or shop-protected items are never copied to friends.'}</span></span><button class="btn" data-act="paint-now" data-sync-now ${!connected || ps.busy ? 'disabled' : ''}>Sync now</button></div><div class="fr-set"><span><b>Delete synced gear not used for</b><span class="muted">Each file counts from the last time a friend or a rider on your server needed it. Never while MX Bikes is running; files go to the Recycle Bin.</span></span><select class="input" id="syncedKeep" style="width:auto">${[[7, '1 week'], [14, '2 weeks'], [30, '1 month'], [90, '3 months'], [0, 'Never']].map(([d, l]) => `<option value="${d}" ${Number(S.env?.settings?.syncedKeepDays ?? 30) === d ? 'selected' : ''}>${l}</option>`).join('')}</select></div>${ps.received ? `<div class="fr-set"><span><b>Files downloaded from friends</b><span class="muted">${ps.received} managed files</span></span><button class="btn btn-danger" data-act="paint-remove">Remove downloaded files…</button></div>` : ''}</div>`;
+  return `<div class="fr-settings">${gameSettingsSetHtml(st)}<label class="fr-set"><span><b>Automatic outfit sync</b><span class="muted">Checks every minute for changes to equipped free gear and bike paint. Identical files are skipped.</span></span><span class="toggle"><input type="checkbox" id="paintSync" ${ps.enabled ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my riding status</b><span class="muted">Friends who added you back can see your game and server.</span></span><span class="toggle"><input type="checkbox" id="liveShare" ${st?.service.share !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><label class="fr-set"><span><b>Share my gear with riders on my server</b><span class="muted">Other app users on the same server can download your free gear and livery when they join, so they see you as you are. Paid items are never shared.</span></span><span class="toggle"><input type="checkbox" id="serverShare" ${st?.serverShare !== false ? 'checked' : ''} ${connected ? '' : 'disabled'}><span class="sw"></span></span></label><div class="fr-set"><span><b data-sync-label>${esc(syncLabel(ps))}</b><span class="muted">${ps.error ? esc(ps.error) : 'Paid or shop-protected items are never copied to friends.'}</span></span><button class="btn" data-act="paint-now" data-sync-now ${!connected || ps.busy ? 'disabled' : ''}>Sync now</button></div><div class="fr-set"><span><b>Delete synced gear not used for</b><span class="muted">Each file counts from the last time a friend or a rider on your server needed it. Never while MX Bikes is running; files go to the Recycle Bin.</span></span><select class="input" id="syncedKeep" style="width:auto">${[[7, '1 week'], [14, '2 weeks'], [30, '1 month'], [90, '3 months'], [0, 'Never']].map(([d, l]) => `<option value="${d}" ${Number(S.env?.settings?.syncedKeepDays ?? 30) === d ? 'selected' : ''}>${l}</option>`).join('')}</select></div>${ps.received ? `<div class="fr-set"><span><b>Files downloaded from friends</b><span class="muted">${ps.received} managed files</span></span><button class="btn btn-danger" data-act="paint-remove">Remove downloaded files…</button></div>` : ''}</div>`;
 }
 
 async function toggleFriendsPanel() {
@@ -1646,7 +1646,116 @@ async function maybeOfferGearRestore() {
 }
 api.on('gearRestore:offer', () => maybeOfferGearRestore());
 
+// Your saved game settings in the restore window: what they are, and a button that writes them.
+function gameSettingsCardHtml(sv) {
+  if (!sv) return '';
+  const when = sv.at ? ` · saved ${esc(timeAgo(sv.at))}${sv.pc ? ` on ${esc(sv.pc)}` : ''}` : '';
+  return `<div class="set-card gs-card"><div><b>${icon('settings')}Your game settings</b><span class="muted">${when}</span></div>
+    <div class="muted gs-parts">${esc((sv.parts || []).join(' · ') || 'Game options')}</div>
+    <p class="muted gs-note">Puts them in MX Bikes on this PC. Close MX Bikes first. The settings this PC has now are kept as a backup, and graphics aren't changed.</p>
+    ${sv.appliedAt ? `<div class="notice info">${icon('info')}<div>Applied before, except your controller bindings: this PC hadn't seen your controller yet. Plug it in, start MX Bikes once, close it, then apply again.</div></div>` : ''}
+    <div class="gs-act"><button class="btn btn-sm btn-primary" data-gs-apply>${icon('download')}${sv.appliedAt ? 'Apply again' : 'Apply settings'}</button><span class="muted" data-gs-result role="status"></span></div></div>`;
+}
+async function applyGameSettings(card) {
+  const btn = $('[data-gs-apply]', card), out = $('[data-gs-result]', card);
+  btn.disabled = true; out.textContent = 'Applying…';
+  try {
+    const r = await api.invoke('gameSettings:apply');
+    if (r.again) {
+      out.textContent = '';
+      btn.disabled = false; btn.innerHTML = `${icon('download')}Apply again`;
+      toast(`Settings applied to ${esc(r.profile)}. Your controller isn't known on this PC yet, so its bindings kept what this PC had: plug it in, start MX Bikes once, close it, then click Apply again.`, 'info', 12000);
+      return 'again';
+    }
+    out.innerHTML = `${icon('check')} Applied to ${esc(r.profile)}`;
+    btn.remove();
+    toast(`Your game settings are in MX Bikes${r.kept ? `. ${r.kept} binding${r.kept === 1 ? '' : 's'} for a controller this PC doesn't have kept what it had` : ''}.`, 'ok', 7000);
+    return 'done';
+  } catch (err) {
+    btn.disabled = false; out.textContent = '';
+    toast(esc(cleanErr(err)), 'err', 7000);
+    return null;
+  }
+}
+
+// Only your saved settings to restore (the gear was already decided, or there was none).
+function showSettingsRestore(v) {
+  gearRestoreOpen = true;
+  const m = modal({
+    title: `${icon('settings')} Welcome back${v.name ? ', ' + esc(v.name) : ''}`, size: 'sm',
+    onClose: () => { gearRestoreOpen = false; },
+    body: `<p style="margin-top:0">CoreMX kept your MX Bikes settings. Put them on this PC?</p>${gameSettingsCardHtml(v.settings)}`,
+    foot: '<button class="btn" data-gs-skip>No thanks</button><span class="grow"></span><button class="btn" data-close>Later</button>',
+  });
+  m.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-gs-skip]')) { api.invoke('gameSettings:skip').catch(() => {}); m.close(); toast('OK. CoreMX won\'t ask again on this PC.', 'info', 4000); return; }
+    const card = e.target.closest('.gs-card');
+    if (card && e.target.closest('[data-gs-apply]')) { if (await applyGameSettings(card) === 'done') setTimeout(() => m.close(), 1500); }
+  });
+}
+
+// Asked once per Steam account (when nothing is stored for it): may CoreMX keep your game settings?
+let gameSettingsAsked = false;
+async function maybeAskGameSettings() {
+  if (gameSettingsAsked || gearRestoreOpen || !S.env?.settings?.setupDone || $('#setup') || $('.modal-wrap')) return;
+  let ask = false;
+  try { ask = await api.invoke('gameSettings:shouldAsk'); } catch { return; }
+  if (!ask || gameSettingsAsked || gearRestoreOpen || $('.modal-wrap')) return;
+  gameSettingsAsked = true;
+  const m = modal({
+    title: `${icon('settings')} Back up your game settings?`, size: 'sm',
+    body: `<p style="margin-top:0">CoreMX can keep a copy of your MX Bikes settings with your account. If you get a new PC or reset this one, CoreMX offers to put them back, so you don't set everything up again.</p>
+      <div class="set-card"><b>What's saved</b><ul class="gs-list"><li>Every control binding, with its deadzone, sensitivity and curve</li><li>Assists, riding style and controller options</li><li>Camera, sound and game options</li></ul>
+      <b>Not saved</b><ul class="gs-list"><li>Graphics (each PC has its own)</li><li>Your gear (CoreMX already restores that)</li></ul></div>
+      <p class="muted">Only you can get them back; friends never see them. When you change something, the PC you ride on saves the change. Turn it off any time in Friends → Sync settings, which also deletes the saved copy.</p>`,
+    foot: '<button class="btn" data-gs-no>Skip</button><span class="grow"></span><button class="btn btn-primary" data-gs-yes>Save my settings</button>',
+  });
+  const answer = async (on) => {
+    $$('button', m).forEach((b) => { b.disabled = true; });
+    try {
+      S.live.status = await api.invoke('gameSettings:consent', on);
+      toast(on ? 'Your game settings are saved with your account' : 'OK. Turn it on any time in Friends → Sync settings.', on ? 'ok' : 'info', 5000);
+    } catch (err) { toast(esc(cleanErr(err)), 'err', 7000); }
+    m.close();
+  };
+  $('[data-gs-yes]', m).addEventListener('click', () => answer(true));
+  $('[data-gs-no]', m).addEventListener('click', () => answer(false));
+}
+setInterval(() => maybeAskGameSettings(), 5 * 60 * 1000);
+
+// Friends → Sync settings: keeping your game settings, and saving them again now.
+function gameSettingsSetHtml(st) {
+  const g = st?.gameSettings, connected = !!st?.service?.connected;
+  if (g === 'unsupported') return '<div class="fr-set"><span><b>Back up my game settings</b><span class="muted">Needs the CoreMX service updated to version 34.</span></span></div>';
+  return `<label class="fr-set"><span><b>Back up my game settings</b><span class="muted">Controls, assists, riding style, camera and sound, kept with your account so a new or reset PC can put them back. Only you can get them. Graphics stay on each PC.</span></span><span class="toggle"><input type="checkbox" data-gs-toggle ${g === 'on' ? 'checked' : ''} ${connected && g ? '' : 'disabled'}><span class="sw"></span></span></label>${g === 'on' ? `<div class="fr-set"><span><b>Save my game settings again</b><span class="muted">Changed your controls or assists? Saves what this PC has now. The PC you ride on also saves changes by itself.</span></span><button class="btn" data-gs-save ${connected ? '' : 'disabled'}>Save now</button></div>` : ''}`;
+}
+document.addEventListener('change', async (e) => {
+  const t = e.target.closest?.('[data-gs-toggle]');
+  if (!t) return;
+  const on = t.checked;
+  if (!on && !await confirmBox('Stop backing up your game settings?', '<p>The copy kept with your account is deleted. Your settings on this PC stay as they are.</p>', 'Delete the copy', true)) { t.checked = true; return; }
+  t.disabled = true;
+  try {
+    S.live.status = await api.invoke('gameSettings:consent', on);
+    toast(on ? 'Your game settings are saved with your account' : 'The saved copy of your game settings was deleted', 'ok', 4000);
+  } catch (err) { t.checked = !on; toast(esc(cleanErr(err)), 'err', 7000); }
+  t.disabled = false;
+  if (S.view === 'friends') renderFriends($('#content'));
+  else if (S.view === 'online' && S.onlineTab === 'friends') renderSync($('#content'));
+});
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-gs-save]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const saved = await api.invoke('gameSettings:saveNow');
+    toast(saved ? 'Saved your current game settings' : 'Your other PC is the active one, so it saves your settings. Launch MX Bikes here (or Use this PC) to save from this one.', saved ? 'ok' : 'info', 7000);
+  } catch (err) { toast(esc(cleanErr(err)), 'err', 7000); }
+  b.disabled = false;
+});
+
 function showGearRestore(v) {
+  if (!v.gear) return showSettingsRestore(v);
   gearRestoreOpen = true;
   clearInterval(gearRestoreBikeWatch); gearRestoreBikeWatch = null;
   const pack = OEM_PACK_OF(v.bike);
@@ -1661,6 +1770,7 @@ function showGearRestore(v) {
       <div class="set-card" style="margin:10px 0"><b>${esc(bikeTitle)}</b>${v.haveBike ? ` <span style="color:var(--ok)">${icon('check')} installed</span>` : ` <span style="color:var(--warn)">not installed</span>`}
         <ul style="margin:6px 0 0 18px">${gear.map((e) => `<li>${esc(e.label)}: <span class="muted">${esc(String(e.value).replace(/_/g, ' '))}</span></li>`).join('') || '<li class="muted">Stock gear</li>'}</ul></div>
       ${v.haveBike ? '' : `<div class="notice info">${icon('info')}<div>You don't have this bike yet. ${pack ? `It comes in the official ${esc(PACK_NAMES[pack] || 'OEM')} pack: CoreMX downloads just the bikes you're missing.` : 'It is a mod bike: find it in Get Mods.'} Its livery and gear wait for it.</div></div>`}
+      ${gameSettingsCardHtml(v.settings)}
       <p class="muted">CoreMX waits until every item is installed, then puts them on your rider in the Rider tab. Nothing changes in MX Bikes until you press Apply.</p>
       <div class="sr-list"></div><div class="sr-progress muted" hidden></div>`,
     foot: `<button class="btn" data-gr-no>No thanks</button><span class="grow"></span><button class="btn btn-primary" data-gr-go>${icon('download')}Download & equip</button>`,
@@ -1681,6 +1791,8 @@ function showGearRestore(v) {
   m.addEventListener('click', (e) => {
     if (e.target.closest('[data-gr-pack]')) { queueOpenLink({ type: 'oem', pack }); toast(`Getting the ${esc(PACK_NAMES[pack] || 'OEM')} bikes. Your gear waits for them here.`, 'info', 6000); }
     if (e.target.closest('[data-gr-find]')) findBike();
+    const gsCard = e.target.closest('.gs-card');
+    if (gsCard && e.target.closest('[data-gs-apply]')) applyGameSettings(gsCard);
   });
   $('[data-gr-no]', m).addEventListener('click', () => {
     api.invoke('gearRestore:finish', 'dismissed').catch(() => {});

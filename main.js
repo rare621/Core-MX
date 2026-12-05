@@ -45,6 +45,7 @@ const imageMatch = require('./src/lib/image-match');
 const { filesMatch } = require('./src/lib/file-verify');
 const onlineSvc = require('./src/lib/online');
 const paintsync = require('./src/lib/paintsync');
+const gameSettings = require('./src/lib/game-settings');
 const syncedGear = require('./src/lib/synced-gear');
 const gearAssets = require('./src/lib/gear-assets');
 const riderPaints = require('./src/lib/rider-paints');
@@ -431,23 +432,54 @@ function checkGearRestore() {
     if (gearRestoreState() || !online) return;
     const lo = await online.myLoadout();   // throws while offline: checked again on the next sync
     if (lo && lo.unsupported) { gearRestoreUnsupported = true; online.syncPaints().catch(() => {}); return; }
-    if (!restorable(lo)) return setGearRestore('done');
-    if (!(await localGearIsStock())) return setGearRestore('done');
-    setGearRestore('offer', lo);
+    const stock = await localGearIsStock();
+    // Your saved game settings, offered in the same window on a new or reset PC (decided before the gear,
+    // because deciding the gear lets this PC share and save again).
+    if (!settingsRestoreState()) {
+      const st = stock ? await online.mySettings() : null;
+      store.set('settingsRestore', st && st.settings ? { state: 'offer', at: Date.now(), settings: st.settings } : { state: 'done', at: Date.now() });
+    }
+    if (!stock || !restorable(lo)) setGearRestore('done');
+    else setGearRestore('offer', lo);
+    if (settingsRestoreState() === 'offer' && gearRestoreState() !== 'offer') send('gearRestore:offer', {});
   })().catch((err) => { if (!/not signed in/i.test(err?.message || '')) gearRestoreFailures++; }).finally(() => { gearRestoreRun = null; });
   return gearRestoreRun;
 }
+// The restore window: your gear (gear: true) and/or your saved game settings (settings), or null.
 async function gearRestoreView() {
-  const g = store.get('gearRestore') || {};
-  if (g.state !== 'offer' || !g.loadout) return null;
+  const g = store.get('gearRestore') || {}, sr = store.get('settingsRestore') || {};
+  const settings = sr.state === 'offer' && sr.settings ? { ...gameSettings.summary(sr.settings), at: sr.settings.at || 0, pc: sr.settings.pc || '', appliedAt: sr.appliedAt || 0 } : null;
+  const gear = g.state === 'offer' && !!g.loadout;
+  if (!gear && !settings) return null;
+  const list = await profile.listProfiles(profUserDir()).catch(() => null);
+  if (!gear) return { gear: false, settings, profile: list?.last || null, name: online?.status()?.service?.name || '' };
   const lo = g.loadout;
   const stock = new Set((lo.equipped || []).filter((e) => e.state === 'default').map((e) => e.slot));
-  const list = await profile.listProfiles(profUserDir()).catch(() => null);
   return {
+    gear: true, settings,
     name: lo.name || '', bike: lo.bike, bikeName: lo.bikeName || lo.bike, at: lo.at || 0, profile: list?.last || null,
     haveBike: !!(gearAssets.validName(lo.bike) && await profile.findBikeDir(modsDir(), lo.bike)),
     equipped: (lo.equipped || []).map((e) => ({ slot: e.slot, label: e.label, value: e.value, stock: stock.has(e.slot) })),
   };
+}
+// ---- Your game settings on a new or reset PC ----
+// store 'settingsRestore': { state: 'offer' (with settings) | 'done' | 'dismissed' }. While offered,
+// this PC doesn't save its own (default) settings over yours. A PC from before (no state) isn't new.
+function settingsRestoreState() { return (store.get('settingsRestore') || {}).state || null; }
+function settingsHolds() {
+  const s = settingsRestoreState();
+  if (s === 'offer') return true;
+  if (s) return false;
+  return gearRestoreHolds();   // not checked yet: held like the gear (this starts the check)
+}
+function setSettingsRestore(state) {
+  const sr = store.get('settingsRestore') || {};
+  if (sr.state !== 'offer') return;
+  store.set('settingsRestore', { state, at: Date.now() });
+}
+async function currentGameSettings() {
+  const list = await profile.listProfiles(profUserDir()).catch(() => null);
+  return list && list.last ? gameSettings.read(profUserDir(), list.last) : null;
 }
 function rootFor(disabled) { return disabled ? disabledDir() : modsDir(); }
 function insideRoots(p) {
@@ -2088,7 +2120,43 @@ function registerIpc() {
   });
   handle('gearRestore:haveBike', async () => !!(await gearRestoreView())?.haveBike);
   // equipped: the Rider tab has it (Apply writes it); dismissed: No thanks. Either way, sharing resumes.
-  handle('gearRestore:finish', (choice) => { if (gearRestoreState() === 'offer') setGearRestore(choice === 'equipped' ? 'done' : 'dismissed'); return true; });
+  handle('gearRestore:finish', (choice) => {
+    // No thanks: neither the gear nor the settings. equipped: the gear only (settings have their own button).
+    if (choice !== 'equipped') setSettingsRestore('dismissed');
+    if (gearRestoreState() === 'offer') setGearRestore(choice === 'equipped' ? 'done' : 'dismissed');
+    return true;
+  });
+  // Puts your saved game settings in this PC's MX Bikes profile (its files as they were are kept as
+  // *.mxbm-settings-backup). kept: controller bindings left as they were (that controller isn't known
+  // here yet); then the offer stays, so you can apply again after MX Bikes has seen it.
+  handle('gameSettings:apply', async () => {
+    const sr = store.get('settingsRestore') || {};
+    if (sr.state !== 'offer' || !sr.settings) throw new Error('Nothing to apply');
+    if (await profile.isGameRunning()) throw new Error('Close MX Bikes first. It saves its own settings when it closes.');
+    const list = await profile.listProfiles(profUserDir()).catch(() => null);
+    if (!list || !list.last) throw new Error('Start MX Bikes once to make your rider, close it, then apply your settings.');
+    const r = await gameSettings.apply(profUserDir(), list.last, sr.settings);
+    const noController = r.controllers > 0 && r.matched === 0;
+    if (noController) store.set('settingsRestore', { ...sr, appliedAt: Date.now() });
+    else { store.set('settingsRestore', { state: 'done', at: Date.now() }); online?.syncPaints().catch(() => {}); }
+    return { ...r, profile: list.last, again: noController };
+  });
+  handle('gameSettings:skip', () => { setSettingsRestore('dismissed'); online?.syncPaints().catch(() => {}); return true; });
+  // Whether to ask this Steam account if CoreMX may keep its game settings: never answered, nothing
+  // stored, and not a PC that is about to restore yours.
+  handle('gameSettings:shouldAsk', async () => {
+    const st = online?.status();
+    if (!st?.service?.connected || st.service.verified === false) return false;
+    if (settingsHolds() || gearRestoreState() === 'offer') return false;
+    try { const r = await online.mySettings(); return !r.unsupported && !r.settings && !r.off && !r.wanted; } catch { return false; }
+  });
+  handle('gameSettings:consent', async (on) => online.setSettingsBackup(!!on));
+  // Settings: save what this PC has now (after changing controls, say). false: another PC is the active one.
+  handle('gameSettings:saveNow', async () => {
+    if (settingsHolds()) throw new Error('Decide on restoring your saved settings first (the Welcome back window).');
+    if (!(await currentGameSettings())) throw new Error('No MX Bikes profile on this PC yet. Start MX Bikes once.');
+    return online.uploadSettings(true);
+  });
   handle('online:servers', async (force = false) => {
     const result = await online.servers();
     // Private (needs a password): another CoreMX rider's game said so (the service's row), or your own
@@ -2864,6 +2932,9 @@ app.whenReady().then(async () => {
     serverPrivate: async (address, name) => serverList.isPrivate(await serverList.read(gameDataDir()), { address, name }) === true,
     // Until this PC has decided on restoring your last gear, its stock outfit isn't shared.
     holdShare: () => gearRestoreHolds(),
+    // Your game settings (saved with your account only if you said yes), and when not to save them.
+    currentSettings: () => currentGameSettings(),
+    holdSettings: () => settingsHolds(),
     // Whether a model a friend's paint needs is installed (bike / helmet / boots / protection).
     haveMod: async (n) => {
       if (n.kind === 'bike') return !!(lastScan && lastScan.items.some((i) => !i.disabled && i.group === 'bikes' && i.name === n.name)) || fs.existsSync(path.join(modsDir(), 'bikes', n.name + '.pkz'));

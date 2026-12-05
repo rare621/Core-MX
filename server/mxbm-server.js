@@ -36,7 +36,7 @@ function warnStore(size) {
   storeWarnedAt = Date.now();
   console.warn(`Synced file storage is ${Math.round(100 * size / MAX_STORE)}% full (${(size / 1073741824).toFixed(1)} of ${(MAX_STORE / 1073741824).toFixed(0)} GB). Raise --maxstore in start-server.cmd before it fills up.`);
 }
-const VERSION = 33;
+const VERSION = 34;
 const ADMIN_STEAM_ID = '76561198098586128';
 // Sign in with Steam (OpenID 2.0): Steam itself confirms which account signs in, so nobody can claim
 // someone else's Steam ID. --steamopenid points elsewhere only for tests. --openregister yes keeps the
@@ -465,7 +465,7 @@ function presenceView(id, viewer = []) {
 
 // ---------- routes ----------
 const routes = {
-  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks', 'devices', 'bios', 'private-servers', 'my-loadout'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
+  'GET /v1/health': async () => [200, { ok: true, version: VERSION, features: ['hosting', 'hostip', 'observed-host-address', 'links-only', 'catalog-latest', 'catalog-tracks', 'devices', 'bios', 'private-servers', 'my-loadout', 'my-settings'], users: Object.keys(db.users).length, activeUsers: onlineCount(), servers: Object.values(db.servers).filter((s) => Date.now() - s.lastSeen < SERVER_TTL).length }],
 
   // Old apps (before Sign in with Steam) claimed a Steam ID without proof. Closed unless
   // --openregister yes; accounts made this way are not verified.
@@ -887,6 +887,44 @@ const routes = {
   },
   // v33: your own last shared outfit (from whichever of your PCs last published it), so a new or reset
   // PC can offer to download and equip it again. null for a new user.
+  // v34: your MX Bikes game settings (controls, assists, camera…), only for you, only if you said yes.
+  // settings: null until saved; off: you chose not to (no other PC asks again). Never shared with friends.
+  'GET /v1/mysettings': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    const s = me.user.gameSettings;
+    return [200, { settings: s && !s.off && !s.wanted ? { sections: s.sections, controls: s.controls, at: s.at, pc: s.pc || '' } : null, off: !!(s && s.off), wanted: !!(s && s.wanted) }];
+  },
+  // { off: true }: don't keep them (the saved copy is deleted). Otherwise the active PC saves its settings.
+  'POST /v1/mysettings': async (req, body, me) => {
+    if (!me) return [401, { error: 'not signed in' }];
+    if (body.off === true) { me.user.gameSettings = { off: true, at: Date.now() }; save(); return [200, { ok: true, off: true }]; }
+    // Another PC is the active one: it saves them. A yes from this PC is still remembered (wanted).
+    if (!mayPublish(me)) {
+      if (!me.user.gameSettings || me.user.gameSettings.off) { me.user.gameSettings = { wanted: true, at: Date.now() }; save(); }
+      return [200, { ok: true, paused: true, device: deviceState(me) }];
+    }
+    const SECTIONS = ['input', 'aids', 'view', 'ext_view', 'sound', 'misc', 'autochat', 'riding_style'];
+    const sections = {};
+    let keys = 0;
+    for (const sec of SECTIONS) {
+      const kv = body.sections && typeof body.sections === 'object' ? body.sections[sec] : null;
+      if (!kv || typeof kv !== 'object' || Array.isArray(kv)) continue;
+      sections[sec] = {};
+      for (const [k, v] of Object.entries(kv)) {
+        if (++keys > 1500) break;
+        if (/^[\w .+-]{1,80}$/.test(k)) sections[sec][k] = str(v, 300);
+      }
+    }
+    const controls = typeof body.controls === 'string' && body.controls.length <= 32 * 1024 ? body.controls.replace(/[^\x09\x0a\x0d\x20-\x7e]/g, '') : '';
+    // Nothing to save yet (no MX Bikes profile on that PC): only the yes is remembered.
+    if (!controls && !Object.keys(sections).some((k) => Object.keys(sections[k]).length)) {
+      if (!me.user.gameSettings || me.user.gameSettings.off) { me.user.gameSettings = { wanted: true, at: Date.now() }; save(); }
+      return [200, { ok: true }];
+    }
+    me.user.gameSettings = { sections, controls, at: Date.now(), pc: me.device ? str(me.device.name, 40) : '' };
+    save();
+    return [200, { ok: true }];
+  },
   'GET /v1/myloadout': async (req, body, me) => {
     if (!me) return [401, { error: 'not signed in' }];
     const lo = me.user.loadout;

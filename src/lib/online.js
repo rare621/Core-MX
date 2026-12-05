@@ -5,6 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const paintsync = require('./paintsync');
+const gameSettings = require('./game-settings');
 const { MAX_FILE } = require('./gear-sync');
 
 const PLUGIN = 'mxbm_presence.dlo';
@@ -131,7 +132,7 @@ function putFile(target, buf, onBytes = () => {}, idleMs = 2 * 60 * 1000) {
 const JOIN_WINDOW = 5 * 60 * 1000; // a server we see within 5 min of an app join gets that join's address
 const ADMIN_STEAM_ID = '76561198098586128';
 
-function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, steamId, steamName, currentOutfit, haveMod, resolveServerAddress = async () => null, serverPrivate = async () => false, holdShare = () => false, defaultUrl, previousServiceUrls = [], onChange, onInstalled = () => {}, findGear = () => {}, gearStatus = () => null, gearStillMissing = () => {}, portMapper = null, firewall = null }) {
+function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, steamId, steamName, currentOutfit, haveMod, resolveServerAddress = async () => null, serverPrivate = async () => false, holdShare = () => false, currentSettings = async () => null, holdSettings = () => false, defaultUrl, previousServiceUrls = [], onChange, onInstalled = () => {}, findGear = () => {}, gearStatus = () => null, gearStillMissing = () => {}, portMapper = null, firewall = null }) {
   let current = null;        // parsed plugin state, or null
   const liveAddresses = new Map(); // retain a known endpoint while the same live row exists
   let gameRunning = false, pluginUpdating = false, pluginLoaded = null;
@@ -404,6 +405,8 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
   const pcName = () => String(os.hostname() || 'This PC').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) || 'This PC';
   // Whether this PC is the one publishing presence and gear (service v32): { active, activeName, otherInUse }.
   let device = null;
+  // Your game settings backup (see mySettings below).
+  let settingsState = null, settingsSent = '';
   function noteDevice(d) {
     if (!d || typeof d !== 'object') return;
     const next = { active: !!d.active, activeName: d.activeName ? String(d.activeName).slice(0, 40) : null, otherInUse: !!d.otherInUse };
@@ -675,6 +678,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
         // Go offline keeps the sign-in (savedToken): the Offline chip turns online features back on.
         offline: !c.token && !!c.optedOut && !!c.savedToken, pc: pcName(), device: c.token ? device : null },
       serverShare: c.serverShare !== false,
+      gameSettings: c.token ? settingsState : null,
       upnp: { enabled: c.upnp !== false, state: upnp.state, error: upnp.error, at: upnp.at, port: HOST_PORT, doubleNat: !!upnp.doubleNat, firewall: upnp.firewall || null, hosting: !!upnp.hostingSince },
       paintSync: { enabled: c.paintSync !== false, busy: paint.busy, error: paint.error, shared: paint.shared, unavailable: paint.unavailable, unlinked: paint.unlinked || null, progress: paint.progress, friends: paint.report, at: paint.at, received: Object.keys(c.received || {}).length, waiting: paint.waiting, needsYou: needsYou() },
     };
@@ -829,7 +833,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     const c = cfg();
     if (c.token) setCfg({ savedToken: c.token, savedId: c.id, token: null, id: null });
     setCfg({ optedOut: true });
-    device = null; adminKey = '';
+    device = null; adminKey = ''; settingsState = null; settingsSent = '';
     return status();
   }
   // Sign out of CoreMX on this PC only. On the last signed-in PC the account and friends list can be
@@ -847,7 +851,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
       if (deleteAccount) await tell(); else await tell().catch(() => {});
     }
     setCfg({ token: null, id: null, savedToken: null, savedId: null, verified: null, optedOut: true });
-    device = null; adminKey = ''; needsSignIn = false;
+    device = null; adminKey = ''; settingsState = null; settingsSent = ''; needsSignIn = false;
     return status();
   }
   // This account's bio and PCs (service v32). Works while offline too (for Settings).
@@ -968,6 +972,8 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
   }
   async function doSyncPaints(friendId) {
     const c = cfg();
+    // Your game settings (if you said yes): saved when they changed, gear sync on or off.
+    if (c.token && !friendId) await uploadSettings().catch(() => {});
     if (!c.token || c.paintSync === false && !friendId) return status();
     paint.busy = true; onChange(status());
     try {
@@ -1086,6 +1092,44 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     noteDownloads(results);
     return results;
   }
+  // ---------- your game settings (v34) ----------
+  // Controls, assists, camera… saved with your account only when you said yes, so a new or reset PC
+  // can put them back. settingsState: 'on' (kept: this PC saves changes when it is the active one),
+  // 'off' (you said no), 'none' (never asked), 'unsupported' (service before v34), null (not checked).
+  async function mySettings() {
+    if (!cfg().token) throw new Error('not signed in');
+    if (!(await serviceHas('my-settings'))) { settingsState = 'unsupported'; return { unsupported: true }; }
+    const r = await call('GET', '/v1/mysettings');
+    settingsState = r.settings || r.wanted ? 'on' : r.off ? 'off' : 'none';
+    return { settings: r.settings || null, off: !!r.off, wanted: !!r.wanted };
+  }
+  // Saves this PC's settings when they changed (and you said yes, and this PC isn't waiting to restore yours).
+  async function uploadSettings(force = false) {
+    if (!cfg().token || holdSettings()) return false;
+    if (settingsState === null) await mySettings();
+    if (settingsState !== 'on') return false;
+    const s = await currentSettings().catch(() => null);
+    if (!s) return false;
+    const h = gameSettings.hash(s);
+    if (!force && h === settingsSent) return false;
+    const r = await call('POST', '/v1/mysettings', gameSettings.clean(s));
+    if (r.paused) return false;   // another PC is the active one; it saves them
+    settingsSent = h;
+    return true;
+  }
+  // Your answer (asked once per Steam account; Settings can change it). on: save them now.
+  async function setSettingsBackup(on) {
+    if (!cfg().token) throw new Error('Sign in first');
+    if (!(await serviceHas('my-settings'))) throw new Error('The CoreMX service needs updating (version 34) to save game settings');
+    if (!on) { await call('POST', '/v1/mysettings', { off: true }); settingsState = 'off'; settingsSent = ''; onChange(status()); return status(); }
+    settingsState = 'on'; settingsSent = '';
+    const s = await currentSettings().catch(() => null);
+    // No MX Bikes profile yet: the yes is still remembered, and they're saved once there is one.
+    await call('POST', '/v1/mysettings', s ? gameSettings.clean(s) : { sections: {}, controls: '' });
+    if (s) settingsSent = gameSettings.hash(s);
+    onChange(status());
+    return status();
+  }
   // ---------- live looks ----------
   // While you ride on a server, other CoreMX users there are shown in your game with their own gear:
   // their free files are downloaded, then the plugin repaints them (liveries and paints at once) or
@@ -1190,7 +1234,7 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
     return result;
   }
 
-  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signOut, account, signOutDevice, setBio, useDevice, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, myLoadout, syncOwnLoadout, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
+  return { forgetCatalog: () => exactLookups.clear(), start, stop, status, installPlugin, removePlugin, connect, disconnect, signOut, account, signOutDevice, setBio, useDevice, signIn, signInCode, cancelSignIn, leaderboard, setShare, servers, syncFriends, refreshFriendGear, friendLoadout, noteJoin, serverRiders, syncServerRiders, setServerShare, setUpnp, checkFirewall, allowFirewall, refresh: readState, syncPaints, myLoadout, syncOwnLoadout, mySettings, uploadSettings, setSettingsBackup, refreshGearStatus, reportCatalog, catalogLookup, catalogBad, serviceHas, setPaintSync, removeReceived, known: (ids) => call('POST', '/v1/known', { ids }),
     notifications: () => call('GET', '/v1/notifications'),
     shareMod: (to, postId, title) => call('POST', '/v1/modshare', { to, postId, title }),
     readNotification: (id) => call('POST', '/v1/notifications/read', { id }),

@@ -834,3 +834,13 @@ body[data-background="slate"] .content { background: rgba(12, 13, 17, .43); }
 .plugin-parts { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .plugin-parts li { line-height: 1.4; }
 .notice > .btn { align-self: center; margin-left: auto; flex-shrink: 0; }
+/* Game settings: the restore card and the "Back up your game settings?" window. */
+.gs-card { margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.gs-card > div:first-child { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gs-card > div:first-child .ico { width: 15px; height: 15px; margin-right: 4px; }
+.gs-card > div:first-child .muted { font-size: 12px; }
+.gs-parts { font-size: 12.5px; }
+.gs-note { font-size: 12px; margin: 0; }
+.gs-act { display: flex; align-items: center; gap: 10px; }
+.gs-act .ico { width: 13px; height: 13px; }
+.gs-list { margin: 6px 0 10px 18px; padding: 0; font-size: 13px; line-height: 1.55; color: var(--text-2); }

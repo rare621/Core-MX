@@ -250,3 +250,22 @@ test('your own last outfit is kept for a new PC; nobody else gets it this way', 
   assert.equal((await fresh.c('GET', '/v1/myloadout')).loadout, null);
   assert.ok((await fresh.c('GET', '/v1/health')).features.includes('my-loadout'));
 });
+
+// v34: your game settings, only for you, only after you said yes; a no is remembered for every PC.
+test('v34: game settings are kept per user, never for friends, and a no is remembered', async (t) => {
+  const { reg } = await service(t);
+  const me = await reg(8, 'Settings'), friend = await reg(9, 'Friend');
+  for (const u of [me, friend]) await u.c('POST', '/v1/friends', { ids: [me.id, friend.id] });
+  assert.ok((await me.c('GET', '/v1/health')).features.includes('my-settings'));
+  assert.deepEqual(await me.c('GET', '/v1/mysettings'), { settings: null, off: false, wanted: false });
+  // A yes before there's an MX Bikes profile: only the yes is kept.
+  await me.c('POST', '/v1/mysettings', { sections: {}, controls: '' });
+  assert.deepEqual(await me.c('GET', '/v1/mysettings'), { settings: null, off: false, wanted: true });
+  await me.c('POST', '/v1/mysettings', { sections: { aids: { leanhelp: '1', 'bad key!': 'x' }, gfx: { x: '3440' } }, controls: 'CTRL_LEAN C_AXIS 47f219dc-2cb8-4afc-b670-56c637f64a5a 0 1\n' });
+  const mine = (await me.c('GET', '/v1/mysettings')).settings;
+  assert.deepEqual(mine.sections, { aids: { leanhelp: '1' } });   // only the kept sections and plain keys
+  assert.match(mine.controls, /^CTRL_LEAN C_AXIS/);
+  assert.equal((await friend.c('GET', '/v1/mysettings')).settings, null);   // a friend gets their own, not yours
+  await me.c('POST', '/v1/mysettings', { off: true });
+  assert.deepEqual(await me.c('GET', '/v1/mysettings'), { settings: null, off: true, wanted: false });
+});
