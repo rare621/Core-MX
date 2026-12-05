@@ -1212,22 +1212,24 @@ function friendAttention(slot, item, unavailable, all, who) {
   const value = slot.value || '';
   const findBtn = (label, name) => `<button class="btn btn-sm" data-friend-find="${esc(name || value)}">${icon('search')}${esc(label)}</button>`;
   if (unavailable && unavailable.state !== 'have' && (/paid|store-protected/i.test(unavailable.error || '') || BOUND.test(unavailable.error || ''))) {
-    return { reason: 'Paid or locked mod. CoreMX can\'t install it for you.', action: unavailable.source ? `<button class="btn btn-sm btn-primary" data-friend-post="${esc(String(unavailable.source.postId))}">${icon('external')}Install it yourself</button>` : findBtn('Install it yourself') };
+    return { reason: 'Paid or locked mod. CoreMX can\'t install it for you.', steps: `Get your own copy from its page and install it. CoreMX then uses your copy for ${who}.`, action: unavailable.source ? `<button class="btn btn-sm btn-primary" data-friend-post="${esc(String(unavailable.source.postId))}">${icon('external')}Install it yourself</button>` : findBtn('Install it yourself') };
   }
-  if (item && needsBrowser(item)) return { reason: 'Only downloads in your browser. Click the download button on the page that opens; CoreMX installs it by itself.', action: `<button class="btn btn-sm btn-primary" data-friend-browser="${esc(item.slot)}" data-name="${esc(item.value || '')}">${icon('external')}Open in browser</button>` };
+  if (item && needsBrowser(item)) return { reason: 'Its download only works in a browser.', steps: 'Click Open in browser, then the download button on the page that opens. CoreMX installs it by itself.', action: `<button class="btn btn-sm btn-primary" data-friend-browser="${esc(item.slot)}" data-name="${esc(item.value || '')}">${icon('external')}Open in browser</button>` };
   if (item && (item.state === 'nolink' || item.state === 'outdated')) {
-    return { reason: item.state === 'outdated' ? `${who}'s copy is older than the one on MXB Mods now.` : 'It isn\'t on MXB Mods as this exact file.', steps: `Ask ${who} to reinstall it through CoreMX: Get Mods → find the mod → Delete → Install. You get it on the next sync.` };
+    return { reason: item.state === 'outdated' ? `${who}'s copy is older than the one on MXB Mods now, so CoreMX can't match it to a download.` : `${who} installed it outside CoreMX, so there's no download link for it.`,
+      steps: `${who} needs to install it through CoreMX first: Get Mods → find the mod → Delete → Install. Then you get it by itself on the next sync.`,
+      action: `<span class="fp-their">${icon('user')}Up to ${esc(who)}</span>` };
   }
   for (const n of (item && item.needs) || []) {
     if (needInstalling(n, all)) return { busy: true, reason: `Installing ${needKind(n)} ${n.name.replace(/_/g, ' ')}… shows once finished.` };
     const bike = n.kind === 'bike';
-    return { reason: `Needs the ${needKind(n)} ${n.name.replace(/_/g, ' ')}, which you don't have.`, action: findBtn(bike ? 'Get the bike' : 'Get the model', n.name) };
+    return { reason: `Needs the ${needKind(n)} ${n.name.replace(/_/g, ' ')}, which you don't have.`, steps: `Get the ${bike ? 'bike' : 'model'} first. This paint then installs by itself on the next sync.`, action: findBtn(bike ? 'Get the bike' : 'Get the model', n.name) };
   }
   const find = (item && item.find) || (unavailable && unavailable.state !== 'have' && unavailable.find) || null;
   if (find && find.state === 'failed') return { reason: `Installing it failed${find.error ? `: ${find.error}` : ''}.`, action: '<button class="btn btn-sm" data-friend-retry>' + icon('refresh') + 'Retry</button>' };
   if (find && ['nomatch', 'installed'].includes(find.state)) {
     const src = unavailable && unavailable.source;
-    return { reason: find.state === 'installed' ? `${find.title || 'The MXB Mods download'} didn't have this item.` : 'CoreMX couldn\'t find it on MXB Mods.', action: src ? `<button class="btn btn-sm" data-friend-post="${esc(String(src.postId))}">${icon('external')}Open on MXB Mods</button>` : findBtn('Find it') };
+    return { reason: find.state === 'installed' ? `${find.title || 'The MXB Mods download'} didn't have this item.` : 'CoreMX couldn\'t find it on MXB Mods.', steps: 'Find the right mod and install it. CoreMX checks the files, then remembers that page for every rider.', action: src ? `<button class="btn btn-sm" data-friend-post="${esc(String(src.postId))}">${icon('external')}Open on MXB Mods</button>` : findBtn('Find it') };
   }
   if (item && (item.state === 'failed' || item.state === 'linkfailed')) return { reason: `Installing it failed${item.error ? `: ${item.error}` : ''}.`, action: '<button class="btn btn-sm" data-friend-retry>' + icon('refresh') + 'Retry</button>' };
   if (unavailable && unavailable.state !== 'have' && !unavailable.source && !unavailable.find && unavailable.error) return { reason: `${who}'s CoreMX couldn't share it: ${unavailable.error}`, action: findBtn('Find it') };
@@ -1245,12 +1247,80 @@ function friendItemPic(slot, outfit, item, unavailable) {
   return src ? `${ico}<img src="${esc(src)}" alt="" loading="lazy">` : ico;
 }
 
+// Every slot a friend has equipped, with its file (item), what couldn't be sent (unavailable) and
+// what needs you (need, from friendAttention). outfit: a friend's paint-sync report or loadout.
+function friendGearRows(outfit, who) {
+  if (!outfit) return [];
+  const all = [...(outfit.items || []), ...(outfit.unavailable || [])];
+  const slots = outfit.equipped && outfit.equipped.length ? outfit.equipped : (outfit.items || []).map((it) => ({ slot: it.slot, label: it.label, value: it.value }));
+  return slots.map((slot) => {
+    const item = (outfit.items || []).find((it) => it.slot === slot.slot);
+    const unavailable = (outfit.unavailable || []).find((it) => it.slot === slot.slot);
+    return { slot, item, unavailable, need: friendAttention(slot, item, unavailable, all, who || 'they') };
+  });
+}
+// One short word for a slot's state ([class, word, longer explanation for the tooltip]).
+function friendGearChip(r, outfit) {
+  const { slot, item, unavailable, need } = r;
+  if (need) return need.busy ? ['busy', 'Installing', need.reason] : ['warn', 'Needs you', need.reason];
+  if (item) {
+    if (item.find && ['nomatch', 'failed', 'installed'].includes(item.find.state)) return ['warn', 'Needs you', findLabel(item.find)];
+    switch (item.state) {
+      case 'downloaded': return ['ok', 'Installed', 'Installed from MXB Mods'];
+      case 'have': return ['ok', 'You have it', 'You already have this file'];
+      case 'page': return ['busy', 'Installing', 'Installing from MXB Mods…'];
+      case 'ready': return ['busy', 'Next sync', 'Installs from MXB Mods on the next sync'];
+      case 'waitsfor': return ['busy', 'Waiting', 'Waits for the bike or model it goes on'];
+      case 'name-taken': return ['warn', 'Your version', 'You have a different version installed. Yours is kept.'];
+      case 'offline': return ['', 'Later', 'Comes when their CoreMX is open'];
+      case 'skipped': return ['', 'Can\'t sync', item.error || 'This file can\'t be synced'];
+      default: return ['', 'Shared', ''];
+    }
+  }
+  if (unavailable) {
+    if (unavailable.state === 'have') return ['ok', 'You have it', unavailable.included === 'bike' ? 'Comes with the bike, which you have' : 'Already installed'];
+    if (unavailable.find && ['searching', 'installing'].includes(unavailable.find.state)) return ['busy', 'Installing', findLabel(unavailable.find)];
+    if (unavailable.source) return ['busy', 'From MXB Mods', 'Installs from MXB Mods (see Downloads)'];
+    return ['', 'Not shared', unavailable.error || ''];
+  }
+  const label = unsharedLabel(slot, outfit && outfit.equipped);
+  return label === 'Included with the game' ? ['stock', 'Game default', label] : label === 'Not shared yet' ? ['', 'Not shared yet', 'Their CoreMX hasn\'t shared this yet'] : ['stock', label.replace(/^Comes with the /, 'With '), label];
+}
+// A row in the profile's "Needs you" card: the item, what's wrong, how to get it, and its one action.
+function friendNeedHtml(r, outfit, who = '') {
+  const n = r.need;
+  return `<div class="fp-need${n.busy ? ' busy' : ''}"><span class="fp-pic">${friendItemPic(r.slot, outfit, r.item, r.unavailable)}</span><div class="fp-need-txt"><b>${esc(String(r.slot.value || r.slot.label).replace(/_/g, ' '))}</b><small class="muted">${who ? `${esc(who)} · ` : ''}${esc(r.slot.label || r.slot.slot)}</small><div class="fp-why">${n.busy ? '<span class="spinner"></span>' : ''}${esc(n.reason)}</div>${n.steps ? `<div class="fp-steps">${esc(n.steps)}</div>` : ''}</div>${n.action || ''}</div>`;
+}
+const FP_GROUPS = [['Bike', ['bikePaint']], ['Helmet', ['helmet', 'helmetPaint', 'gogglesPaint']], ['Rider', ['rider', 'suitPaint', 'glovesPaint']], ['Boots & protection', ['boots', 'bootsPaint', 'protection', 'protectionPaint']]];
+// The buttons on a "Needs you" row in the friend profile. Returns true when it handled the click.
+function friendNeedClick(e, friend, outfit, { close = () => {}, retry } = {}) {
+  if (e.target.closest('[data-friend-retry]')) { retry(); return true; }
+  const browserBtn = e.target.closest('[data-friend-browser]');
+  if (browserBtn) {
+    browserBtn.disabled = true;
+    api.invoke('friendGear:browser', browserBtn.dataset.friendBrowser, browserBtn.dataset.name)
+      .then((ok) => toast(ok ? 'A browser window opened: click the download button there. It installs by itself.' : 'Sync again first, then try Open in browser.', ok ? 'info' : 'err', 6000))
+      .catch((err) => toast(esc(cleanErr(err)), 'err', 6000))
+      .finally(() => { setTimeout(() => { browserBtn.disabled = false; }, 4000); });
+    return true;
+  }
+  const find = e.target.closest('[data-friend-find]');
+  if (find) { S.othersGearPick = { at: Date.now(), who: friend.name || '' }; close(); findMod(find.dataset.friendFind); return true; }
+  const post = e.target.closest('[data-friend-post]');
+  if (post) {
+    S.othersGearPick = { at: Date.now(), who: friend.name || '' };
+    const src = (outfit?.unavailable || []).find((u) => u.source && String(u.source.postId) === post.dataset.friendPost)?.source;
+    if (src) { close(); openPost({ id: src.postId, title: src.title, link: src.link, image: src.image }); }
+    return true;
+  }
+  return false;
+}
 async function openFriendDetails(friend) {
   let outfit = null, loading = true, error = null, syncing = false;
   let viewer = null, previewKey = null, previewRevision = 0, refreshRun = null;
   const preview = document.createElement('section');
   preview.className = 'friend-preview';
-  preview.innerHTML = `<div class="friend-preview-heading"><b>Rider & bike</b><button class="btn btn-sm" data-preview-reset>${icon('refresh')}Reset view</button></div><div class="friend-preview-stage"><div data-friend-canvas></div><div class="friend-preview-state" role="status"></div></div><div class="friend-preview-note muted" role="status"></div><small class="muted">Drag to turn · scroll to zoom · double-click to reset</small>`;
+  preview.innerHTML = `<div class="friend-preview-stage" title="Drag to turn · scroll to zoom · double-click to reset"><div data-friend-canvas></div><div class="friend-preview-state" role="status"></div><button class="btn btn-sm btn-icon fp-reset" data-preview-reset title="Reset view" aria-label="Reset view">${icon('refresh')}</button></div><div class="friend-preview-note muted" role="status"></div>`;
   const disposePreview = () => { previewRevision++; if (viewer) viewer.dispose(); viewer = null; };
   const renderPreview = async () => {
     if (!outfit || !m.isConnected) return;
@@ -1273,7 +1343,7 @@ async function openFriendDetails(friend) {
       state.textContent = '3D preview unavailable'; note.textContent = cleanErr(err);
     }
   };
-  const m = modal({ title: 'Rider profile', size: 'lg friend-profile', body: '<div class="loadmore"><div class="spinner"></div></div>', foot: `<button class="btn btn-danger" data-friend-remove="${S.friends.indexOf(friend)}">${icon('trash')}Remove friend</button><span class="grow"></span><button class="btn" data-close>Close</button><button class="btn btn-primary" data-sync-friend>${icon('download')}Sync equipped gear</button>`,
+  const m = modal({ title: 'Rider profile', size: 'lg friend-profile', body: '<div class="loadmore"><div class="spinner"></div></div>', foot: `<button class="btn btn-ghost fp-remove" data-friend-remove="${S.friends.indexOf(friend)}">${icon('trash')}Remove friend</button><span class="grow"></span><button class="btn" data-close>Close</button><button class="btn btn-primary" data-sync-friend title="Adds their missing files to your mods folder. Your own outfit stays selected.">${icon('download')}Sync their gear</button>`,
     onClose: () => { disposePreview(); if (S.friendDialog && S.friendDialog.modal === m) S.friendDialog = null; } });
   $('[data-preview-reset]', preview).addEventListener('click', () => viewer?.resetView());
   const drawProgress = () => { const box = $('[data-friend-progress]', m); if (box) box.innerHTML = friendProgressHtml(); };
@@ -1282,37 +1352,39 @@ async function openFriendDetails(friend) {
     const l = (S.live.friends || []).find((f) => f.id === friend.code);
     const track = l && (l.trackName || l.trackId);
     const missing = track && !trackHave(l);
-    const stateLabels = { page: 'Installing from MXB Mods…', have: 'You have it', ready: 'Installs from MXB Mods on the next sync', waitsfor: 'Waits for the bike or model it goes on (below)', downloaded: 'Installed', nolink: 'Not on MXB Mods as this exact file. They need to reinstall it through CoreMX.', outdated: 'They have an older version than MXB Mods has now. They need to reinstall it.', linkfailed: 'Installing it from MXB Mods failed', 'name-taken': 'Different version installed — kept', failed: 'Installation failed', skipped: 'Cannot sync' };
-    const all = [...(outfit?.items || []), ...(outfit?.unavailable || [])];
-    const slots = outfit ? (outfit.equipped && outfit.equipped.length ? outfit.equipped : (outfit.items || []).map((it) => ({ slot: it.slot, label: it.label, value: it.value }))) : [];
-    const attention = [], tiles = [];
-    for (const slot of slots) {
-      const item = (outfit.items || []).find((it) => it.slot === slot.slot);
-      const unavailable = (outfit.unavailable || []).find((it) => it.slot === slot.slot);
-      const need = friendAttention(slot, item, unavailable, all, friend.name || 'they');
-      const pic = friendItemPic(slot, outfit, item, unavailable);
-      if (need) { attention.push(`<div class="fp-need${need.busy ? ' busy' : ''}"><span class="fp-pic">${pic}</span><div class="fp-need-txt"><b>${esc(slot.value || slot.label)}</b><small class="muted">${esc(slot.label)}</small><div class="fp-why">${need.busy ? '<span class="spinner"></span>' : ''}${esc(need.reason)}</div>${need.steps ? `<div class="fp-steps">${esc(need.steps)}</div>` : ''}</div>${need.action || ''}</div>`); continue; }
-      const itemDone = item && item.find && ['nomatch', 'failed', 'installed'].includes(item.find.state);
-      const state = item ? (itemDone ? findLabel(item.find) : item.state === 'linkfailed' && item.error ? `Installing it from MXB Mods failed: ${item.error}` : stateLabels[item.state] || 'Shared') : unavailable ? unavailable.state === 'have' ? (unavailable.included === 'bike' ? 'Comes with the bike — you have it' : /paid|store-protected/i.test(unavailable.error || '') ? 'Paid mod — you have it' : 'Already installed') : unavailable.find ? findLabel(unavailable.find) : unavailable.source ? 'Installs from MXB Mods (see Downloads)' : unavailable.error || '' : unsharedLabel(slot, outfit.equipped);
-      const ok = !item ? !unavailable || unavailable.state === 'have' : ['have', 'downloaded'].includes(item.state);
-      const busy = item && item.state === 'page';
-      tiles.push(`<div class="fp-tile${ok ? ' ok' : ''}"><span class="fp-pic">${pic}</span><div class="fp-tile-txt"><small class="muted">${esc(slot.label)}</small><b title="${esc(slot.value || 'Default')}">${esc(slot.value || 'Default')}</b><span class="fp-state ${ok ? 'ok' : busy ? 'busy' : item && item.state === 'name-taken' ? 'warn' : ''}">${ok ? icon('check') : ''}${esc(state)}${item && item.size ? ` · ${fmtSize(item.size)}` : ''}</span></div></div>`);
-    }
+    const rows = friendGearRows(outfit, friend.name);
+    const needs = rows.filter((r) => r.need && !r.need.busy);
+    // Gear grouped like the Rider tab: one line per item, with a short state word (details on hover).
+    const gearRow = (r) => {
+      const [cls, word, long] = friendGearChip(r, outfit);
+      const value = String(r.slot.value || '').replace(/_/g, ' ') || 'Default';
+      return `<div class="fp-row"><span class="fp-pic sm">${friendItemPic(r.slot, outfit, r.item, r.unavailable)}</span><div class="fp-row-txt"><small>${esc(r.slot.label || r.slot.slot)}</small><b title="${esc(value)}">${esc(value)}</b></div><span class="fp-chip ${cls}" title="${esc(long || word)}">${cls === 'ok' ? icon('check') : cls === 'busy' ? '<span class="spinner"></span>' : cls === 'warn' ? icon('alert') : ''}${esc(word)}</span></div>`;
+    };
+    const used = new Set();
+    const groups = FP_GROUPS.map(([title, slots]) => {
+      const list = rows.filter((r) => slots.includes(r.slot.slot));
+      list.forEach((r) => used.add(r));
+      const bike = title === 'Bike' && outfit ? prettyBikeId(outfit.bikeName || outfit.bike || '') : '';
+      if (!list.length && !bike) return '';
+      return `<div class="fp-group"><div class="fp-group-title">${esc(title)}${bike ? ` <span>${esc(bike)}</span>` : ''}</div>${list.map(gearRow).join('')}</div>`;
+    });
+    const rest = rows.filter((r) => !used.has(r));
+    if (rest.length) groups.push(`<div class="fp-group"><div class="fp-group-title">Other</div>${rest.map(gearRow).join('')}</div>`);
     const status = !l ? 'Offline' : l.online ? (l.inEvent ? `On ${l.server || 'a server'}` : l.inGame ? 'In MX Bikes' : 'Online in CoreMX') : `Offline${l.lastSeen ? ` · last seen ${timeAgo(l.lastSeen)}` : ''}`;
     const dot = l && l.online ? (l.inGame || l.inEvent ? 'ride' : 'on') : 'off';
-    const head = `<div class="fp-head"><div class="fp-av">${friendFace(withPhoto(friend))}<span class="fr-dot ${dot}"></span></div><div class="fp-id"><div class="fp-name">${esc(friend.name || 'Friend')}</div><div class="fp-status ${dot}">${esc(status)}${l && l.inEvent && track ? ` · ${esc(track)}` : ''}${l && l.inEvent && sessionLabel(l) ? ` · ${esc(sessionLabel(l))}` : ''}</div>${l && l.bio ? `<p class="fp-bio">${esc(l.bio)}</p>` : ''}</div></div>`;
-    const session = l && l.inEvent ? `<div class="friend-session-actions fp-join">${track && missing ? '<button class="btn" data-friend-track>Download track</button>' : ''}${l.address ? `<button class="btn btn-primary" data-friend-modal-join>${icon('play')}${missing ? 'Get track & join' : 'Join friend'}</button>` : '<span class="muted">Join from the game server list until the server address is known.</span>'}</div>` : '';
-    const attentionCard = attention.length
-      ? `<div class="fp-attention"><div class="fp-attention-head">${icon('alert')}<b>Needs attention</b><span class="muted">${attention.length} item${attention.length === 1 ? '' : 's'}</span></div>${attention.join('')}</div>`
-      : `<div class="fp-allgood">${icon('check')}All gear synced</div>`;
-    $('.modal-body', m).innerHTML = `<div class="fp">${head}${session}<div data-friend-progress>${friendProgressHtml()}</div>${error ? `<div class="notice danger">${icon('alert')}<div>${esc(error)}</div></div>` : ''}${loading ? '<div class="loadmore"><div class="spinner"></div></div>' : outfit
-      ? `<div class="fp-body"><div class="fp-left"></div><div class="fp-right">${attentionCard}<div class="fp-gear-head"><b>Equipped</b><span class="muted">${esc(prettyBikeId(outfit.bikeName || outfit.bike || ''))} · shared ${esc(timeAgo(outfit.at))}</span></div><div class="fp-tiles">${tiles.join('') || '<div class="muted">Nothing else equipped.</div>'}</div><p class="muted fp-note">Sync adds missing files to your mods folder. Your own outfit stays selected.</p></div></div>`
+    const join = l && l.inEvent ? (l.address ? `${track && missing ? '<button class="btn" data-friend-track>Download track</button>' : ''}<button class="btn btn-primary" data-friend-modal-join>${icon('play')}${missing ? 'Get track & join' : 'Join'}</button>` : '<span class="muted fp-nojoin">Join from the game\'s server list for now</span>') : '';
+    const head = `<div class="fp-head"><div class="fp-av">${friendFace(withPhoto(friend))}<span class="fr-dot ${dot}"></span></div><div class="fp-id"><div class="fp-name">${esc(friend.name || 'Friend')}</div><div class="fp-status ${dot}">${esc(status)}${l && l.inEvent && track ? ` · ${esc(track)}` : ''}${l && l.inEvent && sessionLabel(l) ? ` · ${esc(sessionLabel(l))}` : ''}</div>${l && l.bio ? `<p class="fp-bio">${esc(l.bio)}</p>` : ''}</div>${join ? `<div class="fp-head-act">${join}</div>` : ''}</div>`;
+    const needCard = needs.length
+      ? `<div class="fp-attention"><div class="fp-attention-head">${icon('alert')}<b>Needs you</b><span class="muted">${needs.length} item${needs.length === 1 ? '' : 's'}</span></div>${needs.map((r) => friendNeedHtml(r, outfit)).join('')}</div>` : '';
+    const synced = outfit && !needs.length && !rows.some((r) => r.need?.busy || ['page', 'ready', 'waitsfor'].includes(r.item?.state));
+    $('.modal-body', m).innerHTML = `<div class="fp">${head}<div data-friend-progress>${friendProgressHtml()}</div>${error ? `<div class="notice danger">${icon('alert')}<div>${esc(error)}</div></div>` : ''}${loading ? '<div class="loadmore"><div class="spinner"></div></div>' : outfit
+      ? `${needCard}<div class="fp-body"><div class="fp-left"></div><div class="fp-right"><div class="fp-gear-head"><b>Equipped</b><span class="muted">shared ${esc(timeAgo(outfit.at))}</span>${synced ? `<span class="fp-chip ok">${icon('check')}All synced</span>` : ''}</div>${groups.join('') || '<div class="muted">Nothing equipped.</div>'}</div></div>`
       : '<div class="set-card muted">No outfit shared yet. Both riders need the latest CoreMX, gear sync turned on, and to add each other as friends.</div>'}</div>`;
     const left = $('.fp-left', m);
     if (left) { left.append(preview); renderPreview(); }
     const button = $('[data-sync-friend]', m);
     button.disabled = loading || syncing || !outfit || !S.live.status?.service.connected;
-    button.innerHTML = syncing ? '<span class="spinner"></span>Syncing…' : `${icon('download')}Sync equipped gear`;
+    button.innerHTML = syncing ? '<span class="spinner"></span>Syncing…' : `${icon('download')}Sync their gear`;
   };
   const refresh = (forcePreview = false) => {
     if (forcePreview) previewKey = null;
@@ -1344,19 +1416,7 @@ async function openFriendDetails(friend) {
     const savedError = error; await refresh(); if (savedError) { error = savedError; draw(); }
   });
   $('.modal-body', m).addEventListener('click', (e) => {
-    if (e.target.closest('[data-friend-retry]')) { $('[data-sync-friend]', m)?.click(); return; }
-    const browserBtn = e.target.closest('[data-friend-browser]');
-    if (browserBtn) {
-      browserBtn.disabled = true;
-      api.invoke('friendGear:browser', browserBtn.dataset.friendBrowser, browserBtn.dataset.name)
-        .then((ok) => toast(ok ? 'A browser window opened: click the download button there. It installs by itself.' : 'Sync again first, then try Open in browser.', ok ? 'info' : 'err', 6000))
-        .catch((err) => toast(esc(cleanErr(err)), 'err', 6000));
-      return;
-    }
-    const find = e.target.closest('[data-friend-find]');
-    if (find) { S.othersGearPick = { at: Date.now(), who: friend.name || '' }; m.close(); findMod(find.dataset.friendFind); return; }
-    const post = e.target.closest('[data-friend-post]');
-    if (post) { S.othersGearPick = { at: Date.now(), who: friend.name || '' }; const src = (outfit?.unavailable || []).find((u) => u.source && String(u.source.postId) === post.dataset.friendPost)?.source; if (src) { m.close(); openPost({ id: src.postId, title: src.title, link: src.link, image: src.image }); } return; }
+    if (friendNeedClick(e, friend, outfit, { close: () => m.close(), retry: () => $('[data-sync-friend]', m)?.click() })) return;
     const l = (S.live.friends || []).find((f) => f.id === friend.code);
     if (e.target.closest('[data-friend-track]')) { m.close(); findFriendTrack(friend, l); }
     if (e.target.closest('[data-friend-modal-join]') && l) {

@@ -393,10 +393,13 @@ let gearRestoreRun = null;
 // The service is older than v33 (no saved outfit to ask for): nothing is held, and nothing is decided,
 // so the offer still comes once the service is updated. Asked again when CoreMX next starts.
 let gearRestoreUnsupported = false;
+// The check failed 3 times for a reason other than being signed out (an unreadable profile, a service
+// error): sharing isn't held any longer this session, so this PC's gear isn't kept back forever.
+let gearRestoreFailures = 0;
 function gearRestoreState() { return (store.get('gearRestore') || {}).state || null; }
 function gearRestoreHolds() {
   const state = gearRestoreState();
-  if (state === 'done' || state === 'dismissed' || gearRestoreUnsupported) return false;
+  if (state === 'done' || state === 'dismissed' || gearRestoreUnsupported || gearRestoreFailures >= 3) return false;
   if (!state) checkGearRestore();
   // Still offered but you've put gear of your own on this PC since (Rider tab, or the game): the offer
   // ends and your outfit is shared. Checked at most once a minute.
@@ -431,7 +434,7 @@ function checkGearRestore() {
     if (!restorable(lo)) return setGearRestore('done');
     if (!(await localGearIsStock())) return setGearRestore('done');
     setGearRestore('offer', lo);
-  })().catch(() => {}).finally(() => { gearRestoreRun = null; });
+  })().catch((err) => { if (!/not signed in/i.test(err?.message || '')) gearRestoreFailures++; }).finally(() => { gearRestoreRun = null; });
   return gearRestoreRun;
 }
 async function gearRestoreView() {
