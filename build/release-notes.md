@@ -1,11 +1,12 @@
-CoreMX 1.0.63
+CoreMX 1.0.64
 
-This update gives your drives some breathing room and makes game updates easier to spot.
+Joining friends should feel a lot smoother now.
 
-- If Steam has an MX Bikes update waiting, CoreMX now shows a notice at the top with a shortcut to Steam.
-- CoreMX clears old page caches when it starts and keeps the built-in browser cache smaller.
-- MEGA downloads no longer leave an extra copy sitting in CoreMX's browser storage.
-- If your mods are on another drive, new installs use temporary space beside that mods folder.
-- If a drive fills up, CoreMX shows a useful message and retries saving once there's room instead of crashing.
+- Download & Join shows the gear it is finding and installing, then joins when the needed files are ready. You can skip the wait and let the downloads continue in the background.
+- The join window also handles missing helmet, boot, rider and protector models. If an item needs your help, it gives you a link or tells you what to do.
+- Private Worlds are marked in Online, with a clear explanation when you need to join through MX Bikes.
+- On a new PC, CoreMX can offer to restore your last outfit and bike. Review it in Rider before you apply it.
+- Friend profiles are tidier, with gear grouped by part and clearer steps for anything that needs your attention.
+- The loading screen is simpler, and the profile bio editor looks right again.
 
-The Linux build is still experimental, so please let me know if you run into problems. Thanks for bearing with the updates!
+The Linux build remains experimental. Thanks for helping make this better with every update!
