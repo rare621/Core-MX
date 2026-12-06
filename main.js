@@ -2866,6 +2866,9 @@ if (!process.env.MXB_DEBUG_SHOT) {
     if (process.defaultApp) app.setAsDefaultProtocolClient('mxbm', process.execPath, [path.resolve(process.argv[1] || '.')]);
     else app.setAsDefaultProtocolClient('mxbm');
   } catch {}
+  // Linux: the AppImage/tar.gz aren't installed, so register mxbm:// with the desktop ourselves,
+  // or Sign in with Steam can't hand its code back (see src/lib/linux-protocol.js).
+  if (process.platform === 'linux' && !process.defaultApp) require('./src/lib/linux-protocol').register();
 }
 ipcMain.handle('deeplink:ready', () => linkInbox.ready());
 
