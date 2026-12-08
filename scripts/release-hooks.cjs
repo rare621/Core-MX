@@ -1,3 +1,4 @@
+const { serviceId } = require('../src/lib/service-id');
 const fs = require('fs');
 const path = require('path');
 const asar = require('@electron/asar');
@@ -20,8 +21,11 @@ async function prepareResources(context) {
   const configured = JSON.parse(fs.readFileSync(path.join(root, 'online.config.json'), 'utf8'));
   const serviceUrl = releaseServiceUrl(process.env.MXB_SERVICE_URL || configured.serviceUrl || '');
   const bundled = { serviceUrl };
-  if (serviceUrl === releaseServiceUrl(configured.serviceUrl || '') && Array.isArray(configured.previousServiceUrls)) {
-    bundled.previousServiceUrls = configured.previousServiceUrls.map(releaseServiceUrl).filter(Boolean);
+  // Old service addresses ship only as fingerprints (see serviceId in src/lib/online.js), never as addresses.
+  if (serviceUrl === releaseServiceUrl(configured.serviceUrl || '')) {
+    const ids = new Set(Array.isArray(configured.previousServiceIds) ? configured.previousServiceIds.filter((x) => /^[0-9a-f]{64}$/.test(String(x))) : []);
+    for (const u of Array.isArray(configured.previousServiceUrls) ? configured.previousServiceUrls.map(releaseServiceUrl).filter(Boolean) : []) ids.add(serviceId(u));
+    if (ids.size) bundled.previousServiceIds = [...ids];
   }
   fs.writeFileSync(path.join(target, 'online.config.json'), JSON.stringify(bundled, null, 2) + '\n');
   if (!fs.existsSync(path.join(root, 'plugin', 'mxbm_presence.dlo'))) throw new Error('The bundled presence plugin is missing');

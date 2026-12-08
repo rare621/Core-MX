@@ -129,10 +129,11 @@ function putFile(target, buf, onBytes = () => {}, idleMs = 2 * 60 * 1000) {
   });
 }
 
+const { serviceId } = require('./service-id');
 const JOIN_WINDOW = 5 * 60 * 1000; // a server we see within 5 min of an app join gets that join's address
 const ADMIN_STEAM_ID = '76561198098586128';
 
-function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, steamId, steamName, currentOutfit, haveMod, resolveServerAddress = async () => null, serverPrivate = async () => false, holdShare = () => false, currentSettings = async () => null, holdSettings = () => false, defaultUrl, previousServiceUrls = [], onChange, onInstalled = () => {}, findGear = () => {}, gearStatus = () => null, gearStillMissing = () => {}, portMapper = null, firewall = null }) {
+function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, steamId, steamName, currentOutfit, haveMod, resolveServerAddress = async () => null, serverPrivate = async () => false, holdShare = () => false, currentSettings = async () => null, holdSettings = () => false, defaultUrl, previousServiceIds = [], previousServiceUrls = [], onChange, onInstalled = () => {}, findGear = () => {}, gearStatus = () => null, gearStillMissing = () => {}, portMapper = null, firewall = null }) {
   let current = null;        // parsed plugin state, or null
   const liveAddresses = new Map(); // retain a known endpoint while the same live row exists
   let gameRunning = false, pluginUpdating = false, pluginLoaded = null;
@@ -380,7 +381,10 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
   const cfg = () => store.get('online') || {};
   const setCfg = (patch) => store.set('online', { ...cfg(), ...patch });
   // Only explicitly configured aliases refer to the same service and account database.
-  const sameService = (url) => url === defaultUrl || previousServiceUrls.includes(url);
+  // Old service addresses are only known by their fingerprint (serviceId), so the addresses
+  // themselves never have to ship in the app or the repo.
+  const oldServices = new Set([...previousServiceIds, ...previousServiceUrls.map(serviceId)]);
+  const sameService = (url) => url === defaultUrl || (!!url && oldServices.has(serviceId(url)));
 
   const bundledPlugin = () => path.join(appDir, 'plugin', PLUGIN);
   const pluginPath = () => (installDir() ? path.join(installDir(), 'plugins', PLUGIN) : null);
@@ -1251,4 +1255,4 @@ function create({ store, userDir, installDir, appDir, modsDir, isGameRunning, st
   };
 }
 
-module.exports = { create, PLUGIN, STATE_FILE, looksText, RELOAD_FOR, withGameRider, putFile };
+module.exports = { create, PLUGIN, STATE_FILE, looksText, RELOAD_FOR, withGameRider, putFile, serviceId };

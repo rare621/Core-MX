@@ -101,8 +101,10 @@ function onlineConfig() {
       const u = String(value || '').trim().replace(/\/+$/, '');
       return /^https?:\/\/[^\s/]+(:\d+)?$/i.test(u) ? u : '';
     };
-    return { defaultUrl: origin(config.serviceUrl), previousServiceUrls: Array.isArray(config.previousServiceUrls) ? config.previousServiceUrls.map(origin).filter(Boolean) : [] };
-  } catch { return { defaultUrl: '', previousServiceUrls: [] }; }
+    const ids = Array.isArray(config.previousServiceIds) ? config.previousServiceIds.filter((x) => /^[0-9a-f]{64}$/.test(String(x))) : [];
+    return { defaultUrl: origin(config.serviceUrl), previousServiceIds: ids,
+      previousServiceUrls: Array.isArray(config.previousServiceUrls) ? config.previousServiceUrls.map(origin).filter(Boolean) : [] };
+  } catch { return { defaultUrl: '', previousServiceIds: [], previousServiceUrls: [] }; }
 }
 // ---- Missing track: the game plugin writes mxbm_missing.json when MX Bikes shows its
 // "Missing Track" window, and mxbm_hook.json with the detector's state.
