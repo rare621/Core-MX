@@ -1,7 +1,7 @@
 {
   "serviceUrl": "https://coremx.app",
-  "previousServiceUrls": [
-    "http://67.84.130.214:60000",
-    "http://192.168.0.38:60000"
+  "previousServiceIds": [
+    "2bf7a819a134e9dc9d5b5d7197cbffb2a2dfe5c8af60a1b83d3bc280f52f8f01",
+    "188b87c2a6c5cac76ef8b691b01b163e53039af0de7e3de2d478c42de7e3cef0"
   ]
 }

@@ -7,13 +7,13 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 function fixture(overrides = {}) {
-  let config = { url: 'http://192.168.0.38:60000', token: 'fixture-token', id: 'fixture-account', paintSync: false };
+  let config = { url: 'http://192.0.2.10:60000', token: 'fixture-token', id: 'fixture-account', paintSync: false };
   let recentServers = [];
   const client = online.create({
     store: { get: (key) => key === 'online' ? config : key === 'friends' ? [] : key === 'recentServers' ? recentServers : undefined, set: (key, value) => { if (key === 'online') config = value; else if (key === 'recentServers') recentServers = value; } },
     appDir: __dirname, userDir: () => null, installDir: () => null,
     isGameRunning: async () => false, steamId: () => '76561198000000000', steamName: () => 'Fixture',
-    defaultUrl: 'http://67.84.130.214:60000', previousServiceUrls: ['http://192.168.0.38:60000'],
+    defaultUrl: 'http://203.0.113.7:60000', previousServiceUrls: ['http://192.0.2.10:60000'],
     onChange: () => {},
     ...overrides,
   });
@@ -67,11 +67,11 @@ test('moving to the public alias keeps the account without registering again', a
   });
   const f = fixture();
   await f.client.connect();
-  assert.equal(f.config().url, 'http://67.84.130.214:60000');
+  assert.equal(f.config().url, 'http://203.0.113.7:60000');
   assert.equal(f.config().token, 'fixture-token');
   assert.equal(f.config().id, 'fixture-account');
   assert.ok(calls.length > 0);
-  assert.ok(calls.every((c) => c.url.startsWith('http://67.84.130.214:60000/')));
+  assert.ok(calls.every((c) => c.url.startsWith('http://203.0.113.7:60000/')));
   assert.ok(!calls.some((c) => c.url.endsWith('/v1/register')));
   assert.equal(calls[0].options.headers.authorization, 'Bearer fixture-token');
 });
@@ -183,12 +183,12 @@ test('a live server keeps its last join address across one empty refresh', async
 
 test('startup migrates only configured aliases and respects opting out', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({}) }));
-  for (const [url, expectedToken] of [['http://192.168.0.38:60000', 'fixture-token'], ['http://different.example', null]]) {
+  for (const [url, expectedToken] of [['http://192.0.2.10:60000', 'fixture-token'], ['http://different.example', null]]) {
     const f = fixture();
     f.set({ url, optedOut: true });
     try {
       f.client.start();
-      assert.equal(f.config().url, 'http://67.84.130.214:60000');
+      assert.equal(f.config().url, 'http://203.0.113.7:60000');
       assert.equal(f.config().token, expectedToken);
       assert.equal(f.config().optedOut, true);
       await f.client.refresh();
@@ -270,25 +270,38 @@ test('legacy rate-limit errors without Retry-After wait a minute; simultaneous l
 });
 
 // The bundled HTTPS endpoint is an alias of the same account database, never a fallback.
-test('bundled HTTPS migration keeps existing credentials and never calls the public IP', async t => {
+test('bundled HTTPS migration keeps existing credentials and never calls the old address', async t => {
   const bundled = require('../online.config.json');
+  const { serviceId } = require('../src/lib/service-id');
   assert.equal(bundled.serviceUrl, 'https://coremx.app');
-  assert.ok(bundled.previousServiceUrls.includes('http://67.84.130.214:60000'));
-  for (const legacyUrl of bundled.previousServiceUrls) {
-    const calls = [];
-    t.mock.method(globalThis, 'fetch', async (url, options) => { calls.push({ url, options }); return new Response('{}'); });
-    const f = fixture({ defaultUrl: bundled.serviceUrl, previousServiceUrls: bundled.previousServiceUrls });
-    f.set({ url: legacyUrl });
-    await f.client.connect();
-    assert.equal(f.config().url, bundled.serviceUrl);
-    assert.equal(f.config().token, 'fixture-token');
-    assert.equal(f.config().id, 'fixture-account');
-    assert.ok(calls.length > 0);
-    assert.ok(calls.every(c => c.url.startsWith('https://coremx.app/v1/')));
-    assert.ok(!calls.some(c => c.url.endsWith('/v1/register')));
-    assert.equal(calls[0].options.headers.authorization, 'Bearer fixture-token');
-    t.mock.restoreAll();
-  }
+  // Old service addresses ship only as fingerprints, never as addresses.
+  assert.equal(bundled.previousServiceUrls, undefined);
+  assert.ok(Array.isArray(bundled.previousServiceIds) && bundled.previousServiceIds.length > 0);
+  assert.ok(bundled.previousServiceIds.every((id) => /^[0-9a-f]{64}$/.test(id)));
+  assert.doesNotMatch(JSON.stringify(bundled), /\d+\.\d+\.\d+\.\d+/);
+  // An example old address, recognised through its fingerprint.
+  const legacyUrl = 'http://198.51.100.23:60000';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => { calls.push({ url, options }); return new Response('{}'); });
+  const f = fixture({ defaultUrl: bundled.serviceUrl, previousServiceUrls: [], previousServiceIds: [...bundled.previousServiceIds, serviceId(legacyUrl)] });
+  f.set({ url: legacyUrl });
+  await f.client.connect();
+  assert.equal(f.config().url, bundled.serviceUrl);
+  assert.equal(f.config().token, 'fixture-token');
+  assert.equal(f.config().id, 'fixture-account');
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every(c => c.url.startsWith('https://coremx.app/v1/')));
+  assert.ok(!calls.some(c => c.url.endsWith('/v1/register')));
+  assert.equal(calls[0].options.headers.authorization, 'Bearer fixture-token');
+});
+
+test('an address that is not a known old service starts fresh', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const f = fixture({ defaultUrl: 'https://coremx.app', previousServiceUrls: [], previousServiceIds: [] });
+  f.set({ url: 'http://198.51.100.99:60000' });
+  await f.client.connect();
+  assert.equal(f.config().url, 'https://coremx.app');
+  assert.ok(!f.config().token, 'an unknown address does not keep its sign-in');
 });
 
 // Host World: while the player hosts, the game port is opened on the router, and closed after.
@@ -373,7 +386,7 @@ test('with a current service, CoreMX registers nothing until you sign in with St
     return reply({ friends: [] });
   });
   const f = fixture();
-  f.set({ token: null, id: null, url: 'http://67.84.130.214:60000' });
+  f.set({ token: null, id: null, url: 'http://203.0.113.7:60000' });
   const st = await f.client.connect();
   assert.equal(st.service.connected, false);
   assert.equal(st.service.needsSignIn, true);
@@ -402,7 +415,7 @@ test('a token that stops working (account taken back) asks to sign in again', as
 test('already online at start: CoreMX asks whether the account is Steam-verified, so it can offer Verify', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => new Response(JSON.stringify(String(url).endsWith('/v1/me') ? { id: 'fixture-account', name: 'Fixture', verified: false } : { friends: [] })));
   const f = fixture();
-  f.set({ url: 'http://67.84.130.214:60000' });
+  f.set({ url: 'http://203.0.113.7:60000' });
   f.client.start();
   await new Promise((resolve) => setTimeout(resolve, 300));
   f.client.stop();
@@ -541,7 +554,7 @@ test('Go offline stays signed in (never /v1/unregister) and survives a restart; 
     if (/account$/.test(url)) return new Response(JSON.stringify({ devices: [{ id: 'a', name: 'DESK', current: true, active: true }], device: { active: true, activeName: 'DESK', otherInUse: false } }));
     return new Response(JSON.stringify({ ok: true, device: { active: false, activeName: 'LAPTOP', otherInUse: true } }));
   });
-  const f = fixture({ defaultUrl: 'http://192.168.0.38:60000' });
+  const f = fixture({ defaultUrl: 'http://192.0.2.10:60000' });
   await f.client.refresh();
   assert.ok(calls.some((c) => c.route === '/v1/presence' && c.pc), 'signed-in requests name this PC');
   assert.deepEqual(f.client.status().service.device, { active: false, activeName: 'LAPTOP', otherInUse: true });
@@ -552,7 +565,7 @@ test('Go offline stays signed in (never /v1/unregister) and survives a restart; 
   assert.equal(f.client.status().service.offline, true);
   assert.equal(f.client.status().service.connected, false);
   // A restart: a new client on the same saved settings stays offline.
-  const restarted = online.create({ store: { get: (k) => (k === 'online' ? f.config() : k === 'friends' ? [] : undefined), set: () => {} }, appDir: __dirname, userDir: () => null, installDir: () => null, isGameRunning: async () => false, steamId: () => '76561198000000000', steamName: () => 'Fixture', defaultUrl: 'http://192.168.0.38:60000', onChange: () => {} });
+  const restarted = online.create({ store: { get: (k) => (k === 'online' ? f.config() : k === 'friends' ? [] : undefined), set: () => {} }, appDir: __dirname, userDir: () => null, installDir: () => null, isGameRunning: async () => false, steamId: () => '76561198000000000', steamName: () => 'Fixture', defaultUrl: 'http://192.0.2.10:60000', onChange: () => {} });
   assert.equal(restarted.status().service.offline, true);
   // The account card works while offline, with the kept sign-in.
   assert.equal((await f.client.account()).devices[0].name, 'DESK');

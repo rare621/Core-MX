@@ -26,12 +26,12 @@ test('installer inherits the HTTPS service and migration aliases unless the buil
   await fs.writeFile(path.join(root, 'plugin', 'mxbm_presence.dlo'), 'test plugin');
   await fs.mkdir(path.join(root, 'src', 'lib', 'native'), { recursive: true });
   await fs.writeFile(path.join(root, 'src', 'lib', 'native', 'coremx_reader.node'), 'test addon');
-  await fs.writeFile(path.join(root, 'online.config.json'), JSON.stringify({ serviceUrl: 'https://coremx.app', previousServiceUrls: ['http://67.84.130.214:60000', 'http://192.168.0.38:60000'] }));
+  await fs.writeFile(path.join(root, 'online.config.json'), JSON.stringify({ serviceUrl: 'https://coremx.app', previousServiceIds: ['a'.repeat(64)], previousServiceUrls: ['http://203.0.113.7:60000'] }));
   process.env.MXB_SERVICE_URL = '';
   const context = { packager: { projectDir: root } };
   const generated = path.join(root, 'build', 'generated', 'online.config.json');
   await prepareResources(context);
-  assert.deepEqual(JSON.parse(await fs.readFile(generated, 'utf8')), { serviceUrl: 'https://coremx.app', previousServiceUrls: ['http://67.84.130.214:60000', 'http://192.168.0.38:60000'] });
+  assert.deepEqual(JSON.parse(await fs.readFile(generated, 'utf8')), { serviceUrl: 'https://coremx.app', previousServiceIds: ['a'.repeat(64), require('../src/lib/service-id').serviceId('http://203.0.113.7:60000')] });
   process.env.MXB_SERVICE_URL = 'https://service.example';
   await prepareResources(context);
   assert.deepEqual(JSON.parse(await fs.readFile(generated, 'utf8')), { serviceUrl: 'https://service.example' });
