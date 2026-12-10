@@ -2688,7 +2688,7 @@ const GEAR_3D = new Set(['rider', 'bikePaint', 'helmet', 'helmetPaint', 'goggles
 const GEAR_FRAMING = { glovesPaint: 'hands', boots: 'feet', bootsPaint: 'feet' };
 S.gearThumbs = new Map();
 const cachedGearThumb = (key) => api.invoke('rider:thumbCacheGet', key).catch(() => null);
-const saveGearThumb = (key, image, sourceId) => api.invoke('rider:thumbCacheSave', key, image, sourceId);
+const saveGearThumb = (key, image, sourceId, scope) => api.invoke('rider:thumbCacheSave', key, image, sourceId, scope);
 const pruneGearThumbCache = () => S.scanned ? api.invoke('rider:thumbCachePrune') : Promise.resolve();
 function gearThumbSource(slotId, value, lo) {
   return gearItem(slotId, value) || S.items.find((i) => i.group === 'rider' && !i.disabled && i.name === value)
@@ -2742,7 +2742,12 @@ function groupPickerOptions(slot, options, current, noGrouping) {
   }
   return result;
 }
-function gearPicker(slot, opts, lo, config = {}) {
+async function gearPicker(slot, opts, lo, config = {}) {
+  const accountScope = await api.invoke('rider:thumbCacheScope').catch(() => null);
+  if (S.gearThumbAccountScope !== accountScope) {
+    S.gearThumbs.clear();
+    S.gearThumbAccountScope = accountScope;
+  }
   const R = config.context || S.rider;
   const current = lo.current[slot.id] || '';
   const sorted = [...opts].sort((a, b) => (b.value === current) - (a.value === current));
@@ -2768,7 +2773,7 @@ function gearPicker(slot, opts, lo, config = {}) {
   const tileImg = (key) => {
     const u = S.gearThumbs.get(key);
     if (u && u.pic && !u.locked) return u.pic;
-    if (u && u.locked) return `${u.pic ? u.pic : `<span class="gear-noimg">${icon(SLOT_ICONS[slot.id] || 'box')}</span>`}<span class="gear-lock" title="${esc(u.reason || 'Preview unavailable')}">${u.reason ? 'Check required model' : 'Preview unavailable'}</span>`;
+    if (u && u.locked) return `${u.pic ? u.pic : `<span class="gear-noimg">${icon(SLOT_ICONS[slot.id] || 'box')}</span>`}<span class="gear-lock" title="${esc(u.reason || 'Preview unavailable')}">${u.reason && /account/i.test(u.reason) ? 'Account locked' : u.reason ? 'Check required model' : 'Preview unavailable'}</span>`;
     if (u) return `<img src="${u}" alt="">`;
     if (u === null) return `<span class="gear-noimg">${icon(SLOT_ICONS[slot.id] || 'box')}<span>No preview</span></span>`;
     return '<span class="gear-spin"><span class="spinner"></span></span>';
@@ -2812,11 +2817,11 @@ function gearPicker(slot, opts, lo, config = {}) {
         // alone does not establish that the creator encrypted the file.
         if ((model.unreadable || []).includes(slot.id)) url = { locked: true, pic, reason: (model.warnings || []).find((w) => /requires? .*model|model.*missing/i.test(w)) };
         else url = await window.RiderViewer.thumb(model, GEAR_FRAMING[slot.id] || 'full', 320);
-      } catch { url = null; }
+      } catch (e) { url = /Account-bound content/.test(e.message) ? { locked: true, reason: 'Locked to another Steam account' } : null; }
       }
       if (!url && pic) url = { locked: false, pic };
       S.gearThumbs.set(key, url);
-      if (typeof url === 'string') saveGearThumb(key, url, gearThumbSource(slot.id, value, lo)?.id).catch(() => {});
+      if (typeof url === 'string') saveGearThumb(key, url, gearThumbSource(slot.id, value, lo)?.id, accountScope).catch(() => {});
       while (S.gearThumbs.size > 180) S.gearThumbs.delete(S.gearThumbs.keys().next().value);
       const el = m.querySelector(`[data-key="${CSS.escape(key)}"] .gear-img`);
       if (el) el.innerHTML = tileImg(key);
@@ -2934,7 +2939,10 @@ async function refreshAccounts() {
   S.accounts = { steam: st, shops: sh };
   renderRail(); return S.accounts;
 }
-function cleanErr(e) { return String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+function cleanErr(e) {
+  const message = String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  return /Account-bound content/.test(message) ? 'This item is locked to another Steam account and cannot be previewed here.' : message;
+}
 
 function accountCardsHtml() {
   const st = S.accounts.steam || { found: false };

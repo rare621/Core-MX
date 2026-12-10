@@ -2,7 +2,7 @@
 'use strict';
 
 // Home loads account and server data first; its rider snapshot renders later.
-S.home = { rider: null, request: null, introPlayed: false, previewKey: null, previewBusy: false, viewer: null, modelOk: false };
+S.home = { rider: null, request: null, introPlayed: false, previewKey: null, previewBusy: false, viewer: null, modelOk: false, previewError: '' };
 
 function finishStartup() {
   const screen = $('#startupScreen');
@@ -75,7 +75,7 @@ function drawHome() {
   const activeProfile = S.rider?.profile || rider?.profile;
   const selectedBike = S.rider?.bike ? S.rider?.bikes?.find((b) => b.id === S.rider.bike) || (rider?.bike?.id === S.rider.bike ? rider.bike : null) : rider?.bike;
   const bikeName = selectedBike ? prettifyBike(selectedBike.id || selectedBike.name || '') : 'Choose your bike';
-  const preview = S.home.modelOk ? '' : `<div class="home-preview-wait">${icon('helmet')}<div>${S.home.previewBusy ? 'Preparing your rider and bike…' : 'Your rider and bike will appear here'}</div></div>`;
+  const preview = S.home.modelOk ? '' : `<div class="home-preview-wait">${icon('helmet')}<div>${esc(S.home.previewError || (S.home.previewBusy ? 'Preparing your rider and bike…' : 'Your rider and bike will appear here'))}</div></div>`;
   homePut('homeRider', `<div class="home-rider-preview ${S.home.modelOk ? '' : 'is-loading'}" id="homeRiderStage" aria-label="3D preview of your rider on ${esc(bikeName)}">${preview}</div><div class="home-rider-meta"><div><small>RIDER</small><b>${esc(activeProfile || 'Loading rider…')}</b></div><div><small>BIKE</small><b>${esc(bikeName)}</b></div></div>`);
   const stage = $('#homeRiderStage');
   if (stage && S.home.viewer && S.home.viewer.el.parentElement !== stage) stage.prepend(S.home.viewer.el);
@@ -124,12 +124,13 @@ async function prepareHomeRiderPreview() {
     .map((it) => [it.id, it.size, it.mtime].join(':')).join('|');
   let stamp = 2166136261;
   for (let i = 0; i < sources.length; i++) stamp = Math.imul(stamp ^ sources.charCodeAt(i), 16777619);
-  const key = JSON.stringify(['home-rider-live-v1', profile, bike.id, loadout.current, loadout.identity?.riderNumber, stamp >>> 0]);
+  const key = JSON.stringify(['home-rider-live-v1', S.accounts?.steam?.steamId || null, profile, bike.id, loadout.current, loadout.identity?.riderNumber, stamp >>> 0]);
   if (S.home.previewKey === key && S.home.modelOk && S.home.viewer) return;
   if (S.home.previewBusy) { S.home.previewKey = key; S.home.previewPending = true; return; }
   S.home.previewBusy = true;
   S.home.previewKey = key;
   S.home.modelOk = false;
+  S.home.previewError = '';
   drawHome();
   try {
     // The startup gate never waits for 3D. Build the scene once Home is visible.
@@ -141,7 +142,7 @@ async function prepareHomeRiderPreview() {
     const [riderModel, bikeModel] = await Promise.all([
       api.invoke('rider:model', profile, bike.id, loadout.current),
       api.invoke('bike:model', profile, bike.id, loadout.current.bikePaint || '', 1024,
-        { ...loadout.current, riderNumber: loadout.identity?.riderNumber ?? '' }).catch(() => null),
+        { ...loadout.current, riderNumber: loadout.identity?.riderNumber ?? '' }).catch((e) => { if (e.code === 'MXBM_ACCOUNT_BOUND' || /Account-bound content/.test(e.message)) throw e; return null; }),
     ]);
     if (S.view !== 'home' || S.home.previewKey !== key) return;
     const stage = $('#homeRiderStage');
@@ -155,7 +156,7 @@ async function prepareHomeRiderPreview() {
     if (bikeModel) S.home.viewer.loadScene({ rider: riderModel, bike: bikeModel });
     else S.home.viewer.load(riderModel);
     S.home.modelOk = true;
-  } catch (e) { console.warn('Home rider preview:', e.message); }
+  } catch (e) { S.home.previewError = /Account-bound content/.test(e.message) ? 'This gear is locked to another Steam account.' : 'Your rider preview is unavailable right now.'; console.warn('Home rider preview:', e.message); }
   finally {
     S.home.previewBusy = false;
     drawHome();

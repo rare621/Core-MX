@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const edf = require('./edf');
 const pnt = require('./pnt');
-const { decodeBlob } = require('./assetread');
+const { decodeBlob, localPreviewAccount } = require('./assetread');
 const { compactMesh } = require('./mesh-util');
 const { parseCfg, sources: { chainOf, readChain }, buildPart } = require('./rider3d');
 
@@ -58,7 +58,7 @@ async function paints(options) {
 async function model(chain, file, external = []) {
   const data = await readChain(chain, file.replace(/\\/g, '/'));
   if (!data) return null;
-  const key = data.key + '|' + external.join('|');
+  const key = `${localPreviewAccount() || 'no-account'}|${data.key}|${external.join('|')}`;
   if (models.has(key)) return models.get(key);
   const buf = decodeBlob(data.buf), parsed = { buf, model: edf.parse(buf, { gear: true, fitBounds: true, external }) };
   models.set(key, parsed);
@@ -142,7 +142,7 @@ async function build(options) {
   };
   let paintTextures = [];
   try { paintTextures = await loadPaint(paint || 'stock'); }
-  catch (e) { if (paint) { warnings.push('The selected livery cannot be read.'); unreadable.push('bikePaint'); } }
+  catch (e) { if (e.code === 'MXBM_ACCOUNT_BOUND') throw e; if (paint) { warnings.push('The selected livery cannot be read.'); unreadable.push('bikePaint'); } }
   if (paint && !paintTextures.length) { unreadable.push('bikePaint'); warnings.push('The selected livery was not found; the model’s base textures are shown.'); }
   const external = paintTextures.map((t) => t.name);
   const addPiece = async (slot, partConfig, source, expected) => {
@@ -196,7 +196,7 @@ async function build(options) {
   }
   if (options.plate && options.plate.font && /^\d{1,3}$/.test(String(options.plate.number ?? ''))) {
     try { await drawPlates({ cfg, textures, modsDir, installDir, font: options.plate.font, number: String(Number(options.plate.number)) }); }
-    catch { warnings.push('The number font could not be read, so the plates are shown without numbers.'); }
+    catch (e) { if (e.code === 'MXBM_ACCOUNT_BOUND') throw e; warnings.push('The number font could not be read, so the plates are shown without numbers.'); }
   }
   return { parts, textures, warnings, unreadable, bike, paint, focus: {}, kind: 'bike' };
 }
@@ -210,7 +210,7 @@ async function build(options) {
 const fontCache = new Map();
 async function loadFont(modsDir, installDir, name) {
   if (!/^[\w .-]{1,64}$/.test(name)) throw new Error('Invalid font');
-  const key = `${modsDir}|${installDir}|${name}`;
+  const key = `${localPreviewAccount() || 'no-account'}|${modsDir}|${installDir}|${name}`;
   if (fontCache.has(key)) return fontCache.get(key);
   const chain = await chainOf([{ dir: path.join(modsDir, 'misc', 'fonts', name) }, installDir ? { pkz: path.join(installDir, 'misc.pkz'), prefix: `misc/fonts/${name}` } : null]);
   const cfgData = await readChain(chain, 'gfx.cfg');

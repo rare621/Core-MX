@@ -37,7 +37,9 @@ async function build(outfit, { modsDir, installDir, buildModel, resolveAppearanc
       warnings.push(...(model.warnings || []));
       return model;
     } catch (error) {
-      warnings.push(`${type === 'bike' ? 'Bike' : 'Rider'} preview unavailable: ${error.message}`);
+      warnings.push(error.code === 'MXBM_ACCOUNT_BOUND'
+        ? `${type === 'bike' ? 'Bike' : 'Rider'} preview unavailable: an equipped item is locked to another Steam account.`
+        : `${type === 'bike' ? 'Bike' : 'Rider'} preview unavailable: ${error.message}`);
       return null;
     }
   };

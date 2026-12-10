@@ -2,12 +2,12 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const { openArchive, localPreviewEnabled } = require('./assetread');
+const { openArchive, localPreviewEnabled, localPreviewAccount } = require('./assetread');
 
 // ---------- file sources: a folder on disk or a folder inside a .pkz ----------
 const zips = new Map(); // pkz path -> Promise<{ zip, entries: Map(lowerPath -> entry) }>
 function openZip(file) {
-  const cacheKey = `${localPreviewEnabled() ? 'preview' : 'standard'}:${file}`;
+  const cacheKey = `${localPreviewEnabled() ? localPreviewAccount() || 'preview-without-account' : 'standard'}:${file}`;
   let stamp;
   try { const st = fs.statSync(file); stamp = `${st.mtimeMs}|${st.size}`; } catch (e) { zips.delete(cacheKey); return Promise.reject(e); }
   if (zips.get(cacheKey)?.stamp !== stamp) zips.delete(cacheKey);
@@ -48,7 +48,10 @@ async function folder(spec) {
       if (![...entries.keys()].some((k) => k.startsWith(prefix))) return null;
     }
     return { kind: 'pkz', pkz: spec.pkz, prefix, entries, key: spec.pkz + '|' + prefix };
-  } catch { return null; }
+  } catch (e) {
+    if (localPreviewEnabled() && e.code === 'MXBM_ACCOUNT_BOUND') throw e;
+    return null;
+  }
 }
 async function readIn(f, rel) {
   if (!f) return null;

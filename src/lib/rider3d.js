@@ -4,7 +4,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const { decodeBlob } = require('./assetread');
+const { decodeBlob, localPreviewAccount } = require('./assetread');
 const edf = require('./edf');
 const pnt = require('./pnt');
 
@@ -40,6 +40,7 @@ function hrcLevel0(text) {
 const modelCache = new Map(); // key -> parsed edf
 const paintCache = new Map(); // key -> [{name,width,height,rgba}]
 function cached(map, key, make, max = 12) {
+  key = `${localPreviewAccount() || 'no-account'}|${key}`;
   if (map.has(key)) { const v = map.get(key); map.delete(key); map.set(key, v); return v; }
   const v = make();
   map.set(key, v);
@@ -72,13 +73,17 @@ async function loadModel(chain, file, helmet = false, fitBounds = false) {
     if (!edf.isEdf(r.buf)) return null;
     const parsed = cached(modelCache, r.key + (helmet ? ':helmet' : '') + (fitBounds ? ':bounds' : ''), () => ({ buf: r.buf, model: edf.parse(r.buf, { gear: true, helmet, fitBounds }) }), 8);
     return parsed.model.nodes.length ? parsed : null;
-  } catch { return null; } // One unreadable piece must not abort the entire outfit.
+  } catch (e) {
+    if (e.code === 'MXBM_ACCOUNT_BOUND') throw e;
+    return null;
+  } // One unreadable piece must not abort the entire outfit.
 }
 async function loadPaint(chain, rel) {
   if (!rel) return [];
   const r = await readChain(chain, rel);
   if (!r) return [];
-  try { return cached(paintCache, r.key, () => pnt.decode(r.buf, (n) => !edf.isCompanionTexture(n))); } catch { return []; }
+  try { return cached(paintCache, r.key, () => pnt.decode(r.buf, (n) => !edf.isCompanionTexture(n))); }
+  catch (e) { if (e.code === 'MXBM_ACCOUNT_BOUND') throw e; return []; }
 }
 
 // Turn a parsed model into transferable meshes + the textures its groups use.

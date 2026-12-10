@@ -53,7 +53,8 @@ const installSummary = require('./src/lib/install-summary');
 const { mergeMove } = require('./src/lib/merge-move');
 const riderLayout = require('./src/lib/rider-layout');
 const appUpdates = require('./src/lib/app-updates');
-const modelWorkers = require('./src/lib/model-workers').create();
+const { currentSteamId } = require('./src/lib/assetread');
+const modelWorkers = require('./src/lib/model-workers').create({ steamId: currentSteamId });
 const paintCompat = require('./src/lib/paint-compat');
 const { chainOf, readChain } = require('./src/lib/asset-sources');
 let online = null;
@@ -827,7 +828,7 @@ async function handleImage(request) {
       const token = u.pathname.slice(1);
       if (!/^[a-f0-9]{24}$/.test(token)) return placeholder404();
       const bytes = await bikePreviews.image(token);
-      return bytes ? new Response(bytes, { headers: { 'content-type': 'image/webp' } }) : placeholder404();
+      return bytes ? new Response(bytes, { headers: { 'content-type': 'image/webp', 'cache-control': 'no-store' } }) : placeholder404();
     }
     if (u.hostname === 'item') {
       const key = (u.searchParams.get('key') || '').toLowerCase();
@@ -2390,7 +2391,8 @@ function registerIpc() {
   // ---- rider loadout (profile.ini) ----
   handle('rider:profiles', () => { watchRiderProfiles(); return profile.listProfiles(profUserDir()); });
   handle('rider:thumbCacheGet', (key) => gearThumbCache.get(key));
-  handle('rider:thumbCacheSave', (key, image, sourceId) => gearThumbCache.save(key, image, sourceId));
+  handle('rider:thumbCacheScope', () => gearThumbCache.scope());
+  handle('rider:thumbCacheSave', (key, image, sourceId, scope) => gearThumbCache.save(key, image, sourceId, scope));
   handle('rider:thumbCachePrune', () => gearThumbCache.prune((lastScan?.items || []).filter((item) => !item.disabled).map((item) => item.id)));
   handle('rider:createProfile', (name, source, copyGear) => profile.createProfile(profUserDir(), name, source, copyGear !== false));
   handle('rider:activateProfile', (name) => profile.activateProfile(profUserDir(), name));
@@ -2878,8 +2880,8 @@ app.whenReady().then(async () => {
   store.onError = (e) => { saveProblem = storeProblem(e); send('app:saveProblem', saveProblem); };
   store.onRecovered = () => { saveProblem = null; send('app:saveProblem', null); };
   thumbs = new Thumbs(path.join(app.getPath('userData'), 'thumbs'), () => Object.values(store.get('images')));
-  bikePreviews = new BikePreviewCache(path.join(app.getPath('userData'), 'bike-previews'));
-  gearThumbCache = new GearThumbCache(path.join(app.getPath('userData'), 'gear-thumbnails'));
+  bikePreviews = new BikePreviewCache(path.join(app.getPath('userData'), 'bike-previews'), { accountId: currentSteamId });
+  gearThumbCache = new GearThumbCache(path.join(app.getPath('userData'), 'gear-thumbnails'), { accountId: currentSteamId });
   await thumbs.prune().catch(() => {});
   initSettings();
   updates = appUpdates.create({ updater: require('electron-updater').autoUpdater, packaged: app.isPackaged && !process.env.MXB_DEBUG_SHOT, version: app.getVersion(), notify: (state) => send('app:update', state) });

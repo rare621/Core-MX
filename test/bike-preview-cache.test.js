@@ -54,3 +54,24 @@ test('unreadable models retain a fallback picture and can be retried', async () 
     assert.equal(retried.bikePreviewFailed, undefined);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('a rendered bike preview cannot carry over to another Steam account', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'coremx-bike-preview-'));
+  let account = '76561198098586128';
+  try {
+    const cache = new BikePreviewCache(dir, { accountId: () => account });
+    const first = bike();
+    await cache.reconcile([first]);
+    const url = await cache.save(first, image());
+    const token = new URL(url).pathname.slice(1);
+    assert.ok(await cache.image(token));
+
+    account = '76561198000000002';
+    assert.equal(await cache.image(token), null);
+    await assert.rejects(cache.save(first, image()), /account changed/i);
+    const second = bike();
+    await cache.reconcile([second]);
+    assert.equal(second.bikePreview, undefined);
+    assert.equal(await cache.image(token), null);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});

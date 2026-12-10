@@ -5,10 +5,18 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const yauzl = require('yauzl');
 const { AsyncLocalStorage } = require('node:async_hooks');
+const steam = require('./steam');
+const paths = require('./paths');
 
 const previewContext = new AsyncLocalStorage();
-const localPreviewEnabled = () => previewContext.getStore() === true;
-const withLocalPreview = (read) => previewContext.run(true, read);
+const localPreviewEnabled = () => !!previewContext.getStore();
+const localPreviewAccount = () => previewContext.getStore()?.steamId || null;
+function currentSteamId() {
+  const account = steam.detect(paths.steamRoot());
+  return account.found && /^\d{17}$/.test(account.steamId) ? account.steamId : null;
+}
+const withLocalPreview = (read, steamId = currentSteamId()) =>
+  previewContext.run({ steamId: typeof steamId === 'string' && /^\d{17}$/.test(steamId) ? steamId : null }, read);
 const DEFAULT_LIMIT = 512 * 1024 * 1024;
 
 let reader;
@@ -34,7 +42,7 @@ function hasProtectedFooter(buf) {
 
 function decodeBlob(buf, maxBytes = DEFAULT_LIMIT) {
   if (!hasProtectedFooter(buf)) return buf;
-  try { return nativeReader().decodeBlob(buf, localPreviewEnabled(), maxBytes); }
+  try { return nativeReader().decodeBlob(buf, localPreviewAccount(), maxBytes); }
   catch (e) { throw translateError(e); }
 }
 
@@ -86,11 +94,11 @@ async function protectedFile(file) {
 
 async function openArchive(file) {
   if (!await protectedFile(file)) return plainZip(file);
-  const allowBound = localPreviewEnabled();
+  const account = localPreviewAccount();
   try {
-    const entries = JSON.parse(nativeReader().archiveEntries(file, allowBound));
+    const entries = JSON.parse(nativeReader().archiveEntries(file, account));
     return { entries, close: () => {}, read: async (entry, maxBytes = DEFAULT_LIMIT) => {
-      try { return nativeReader().archiveEntry(file, entry.fileName, allowBound, maxBytes); }
+      try { return nativeReader().archiveEntry(file, entry.fileName, account, maxBytes); }
       catch (e) { throw translateError(e); }
     } };
   } catch (e) { throw translateError(e); }
@@ -109,4 +117,4 @@ function sealedInfo(buf) {
   } catch (e) { throw translateError(e); }
 }
 
-module.exports = { decodeBlob, openArchive, withLocalPreview, localPreviewEnabled, assertShareableFile, sealedInfo };
+module.exports = { decodeBlob, openArchive, withLocalPreview, localPreviewEnabled, localPreviewAccount, currentSteamId, assertShareableFile, sealedInfo };

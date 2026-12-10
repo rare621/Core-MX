@@ -2,7 +2,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const pnt = require('./pnt');
 const edf = require('./edf');
-const { decodeBlob, withLocalPreview } = require('./assetread');
+const { decodeBlob, withLocalPreview, localPreviewAccount } = require('./assetread');
 const { chainOf, readChain, listFiles } = require('./asset-sources');
 const gear = require('./gear-assets');
 
@@ -23,14 +23,15 @@ async function readRiderModels(modsDir, stockPkz) {
       const data = await readChain(sources, file);
       if (!data) continue;
       try {
-        if (!cache.has(data.key)) {
+        const key = `${localPreviewAccount() || 'no-account'}|${data.key}`;
+        if (!cache.has(key)) {
           const buf = decodeBlob(data.buf);
           if (!edf.isEdf(buf)) continue;
-          cache.set(data.key, edf.embeddedTextures(buf).map((t) => t.name));
+          cache.set(key, edf.embeddedTextures(buf).map((t) => t.name));
           while (cache.size > 24) cache.delete(cache.keys().next().value);
         }
         model = true;
-        for (const n of clean(cache.get(data.key))) textures.add(n);
+        for (const n of clean(cache.get(key))) textures.add(n);
       } catch {}
     }
     if (/^default_(mx|sm)$/.test(name)) { model = true; for (const n of ['rider', 'gloves', 'skin']) textures.add(n); }
