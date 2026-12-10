@@ -1,7 +1,7 @@
 {
   "name": "mx-bikes-manager",
   "productName": "CoreMX",
-  "version": "1.0.64",
+  "version": "1.0.65",
   "description": "CoreMX — Content manager for MX Bikes",
   "main": "main.js",
   "private": true,

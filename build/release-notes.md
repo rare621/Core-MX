@@ -1,13 +1,8 @@
-CoreMX 1.0.64
+CoreMX 1.0.65
 
-Joining friends should feel a lot smoother now.
+Gear previews now respect the Steam account a creator locked an item to. Your own gear still previews, while a copy locked to someone else's account is shown as unavailable, just as it is in MX Bikes.
 
-- Download & Join shows the gear it is finding and installing, then joins when the needed files are ready. You can skip the wait and let the downloads continue in the background.
-- The join window also handles missing helmet, boot, rider and protector models. If an item needs your help, it gives you a link or tells you what to do.
-- Private Worlds are marked in Online, with a clear explanation when you need to join through MX Bikes.
-- On a new PC, CoreMX can offer to restore your last outfit and bike. Review it in Rider before you apply it.
-- You can also choose to back up your controls and game settings with your CoreMX account, then restore them on another PC. You can turn this off in Friends > Sync settings. Close MX Bikes before applying restored settings.
-- Friend profiles are tidier, with gear grouped by part and clearer steps for anything that needs your attention.
-- The loading screen is simpler, and the profile bio editor looks right again.
+- Friend profiles now explain when their rider or bike preview is blocked by account-locked gear and what you can do to get your own copy.
+- Gear pickers check your Steam account more efficiently, so pages with lots of thumbnails should feel smoother.
 
-The Linux build remains experimental. Thanks for helping make this better with every update!
+The Linux build is still experimental. Thanks for helping me keep CoreMX improving!
