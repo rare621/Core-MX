@@ -19,3 +19,12 @@ test('missing or conflicting gear hides only the affected actor, unreadable asse
   assert.throws(() => selection({ ...outfit, bike: '../other' }), /valid bike/);
   assert.throws(() => selection({ ...outfit, equipped: [{ slot: 'helmet', value: '../other' }] }), /invalid gear/);
 });
+test('gear locked to another Steam account hides that actor and is reported as locked', async () => {
+  const scene = await build(outfit, { modsDir: 'missing-test-mods', buildModel: async (type) => {
+    if (type === 'rider') { const e = new Error('Account-bound content (not your account)'); e.code = 'MXBM_ACCOUNT_BOUND'; throw e; }
+    return { parts: [{}] };
+  } });
+  assert.equal(scene.rider, null); assert.ok(scene.bike);
+  assert.deepEqual(scene.locked, ['rider']);
+  assert.ok(scene.warnings.some((w) => /locked to another Steam account/.test(w)));
+});

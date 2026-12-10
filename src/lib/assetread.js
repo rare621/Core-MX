@@ -11,9 +11,13 @@ const paths = require('./paths');
 const previewContext = new AsyncLocalStorage();
 const localPreviewEnabled = () => !!previewContext.getStore();
 const localPreviewAccount = () => previewContext.getStore()?.steamId || null;
+// Read from Steam's sign-in file at most every few seconds: a picker full of thumbnails asks many times.
+let steamIdCache = { at: 0, id: null };
 function currentSteamId() {
+  if (Date.now() - steamIdCache.at < 5000) return steamIdCache.id;
   const account = steam.detect(paths.steamRoot());
-  return account.found && /^\d{17}$/.test(account.steamId) ? account.steamId : null;
+  steamIdCache = { at: Date.now(), id: account.found && /^\d{17}$/.test(account.steamId) ? account.steamId : null };
+  return steamIdCache.id;
 }
 const withLocalPreview = (read, steamId = currentSteamId()) =>
   previewContext.run({ steamId: typeof steamId === 'string' && /^\d{17}$/.test(steamId) ? steamId : null }, read);

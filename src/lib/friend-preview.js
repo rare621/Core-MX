@@ -16,7 +16,7 @@ function selection(outfit) {
 }
 
 async function build(outfit, { modsDir, installDir, buildModel, resolveAppearance = () => ({}) }) {
-  const current = selection(outfit), warnings = [];
+  const current = selection(outfit), warnings = [], locked = [];
   const appearance = resolveAppearance(outfit.bike, outfit.unavailable?.find((entry) => entry.slot === 'bikeAppearance'));
   const isBike = (slot) => ['bikePaint', 'tyres', 'tyreBase', 'bikeAppearance'].includes(slot);
   const pending = [...(outfit.items || []), ...(outfit.unavailable || [])].filter((item) => !['have', 'downloaded'].includes(item.state) && !(item.slot === 'bikeAppearance' && appearance));
@@ -37,6 +37,7 @@ async function build(outfit, { modsDir, installDir, buildModel, resolveAppearanc
       warnings.push(...(model.warnings || []));
       return model;
     } catch (error) {
+      if (error.code === 'MXBM_ACCOUNT_BOUND') locked.push(type);
       warnings.push(error.code === 'MXBM_ACCOUNT_BOUND'
         ? `${type === 'bike' ? 'Bike' : 'Rider'} preview unavailable: an equipped item is locked to another Steam account.`
         : `${type === 'bike' ? 'Bike' : 'Rider'} preview unavailable: ${error.message}`);
@@ -44,6 +45,6 @@ async function build(outfit, { modsDir, installDir, buildModel, resolveAppearanc
     }
   };
   const [rider, bike] = await Promise.all([render('rider'), render('bike')]);
-  return { rider, bike, warnings: [...new Set(warnings)], pending: pending.length };
+  return { rider, bike, warnings: [...new Set(warnings)], pending: pending.length, locked };
 }
 module.exports = { selection, build };

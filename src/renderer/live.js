@@ -1317,7 +1317,7 @@ function friendNeedClick(e, friend, outfit, { close = () => {}, retry } = {}) {
 }
 async function openFriendDetails(friend) {
   let outfit = null, loading = true, error = null, syncing = false;
-  let viewer = null, previewKey = null, previewRevision = 0, refreshRun = null;
+  let viewer = null, previewKey = null, previewRevision = 0, refreshRun = null, lockedParts = [];
   const preview = document.createElement('section');
   preview.className = 'friend-preview';
   preview.innerHTML = `<div class="friend-preview-stage" title="Drag to turn · scroll to zoom · double-click to reset"><div data-friend-canvas></div><div class="friend-preview-state" role="status"></div><button class="btn btn-sm btn-icon fp-reset" data-preview-reset title="Reset view" aria-label="Reset view">${icon('refresh')}</button></div><div class="friend-preview-note muted" role="status"></div>`;
@@ -1333,6 +1333,8 @@ async function openFriendDetails(friend) {
       const scene = await api.invoke('online:friendPreview', friend.code);
       if (!m.isConnected || revision !== previewRevision) return;
       note.textContent = (scene.warnings || []).join(' ');
+      const locked = Array.isArray(scene.locked) ? scene.locked.filter((x) => x === 'rider' || x === 'bike') : [];
+      if (locked.join() !== lockedParts.join()) { lockedParts = locked; draw(); }
       if (!scene.rider && !scene.bike) { state.textContent = scene.pending ? 'Sync or install the required gear to see this setup.' : '3D preview unavailable for this setup.'; return; }
       if (!window.RiderViewer) throw new Error('The 3D viewer has not loaded. Reopen this friend to try again.');
       viewer = window.RiderViewer.create($('[data-friend-canvas]', preview));
@@ -1374,9 +1376,12 @@ async function openFriendDetails(friend) {
     const dot = l && l.online ? (l.inGame || l.inEvent ? 'ride' : 'on') : 'off';
     const join = l && l.inEvent ? (l.address ? `${track && missing ? '<button class="btn" data-friend-track>Download track</button>' : ''}<button class="btn btn-primary" data-friend-modal-join>${icon('play')}${missing ? 'Get track & join' : 'Join'}</button>` : '<span class="muted fp-nojoin">Join from the game\'s server list for now</span>') : '';
     const head = `<div class="fp-head"><div class="fp-av">${friendFace(withPhoto(friend))}<span class="fr-dot ${dot}"></span></div><div class="fp-id"><div class="fp-name">${esc(friend.name || 'Friend')}</div><div class="fp-status ${dot}">${esc(status)}${l && l.inEvent && track ? ` · ${esc(track)}` : ''}${l && l.inEvent && sessionLabel(l) ? ` · ${esc(sessionLabel(l))}` : ''}</div>${l && l.bio ? `<p class="fp-bio">${esc(l.bio)}</p>` : ''}</div>${join ? `<div class="fp-head-act">${join}</div>` : ''}</div>`;
-    const needCard = needs.length
-      ? `<div class="fp-attention"><div class="fp-attention-head">${icon('alert')}<b>Needs you</b><span class="muted">${needs.length} item${needs.length === 1 ? '' : 's'}</span></div>${needs.map((r) => friendNeedHtml(r, outfit)).join('')}</div>` : '';
-    const synced = outfit && !needs.length && !rows.some((r) => r.need?.busy || ['page', 'ready', 'waitsfor'].includes(r.item?.state));
+    // A copy on this PC that the creator locked to someone else's Steam account: the game won't load it either.
+    const lockedRow = lockedParts.length ? `<div class="fp-need"><span class="fp-pic"><span class="gear-noimg">${icon('lock')}</span></span><div class="fp-need-txt"><b>Locked to another Steam account</b><small class="muted">${esc(friend.name || 'Friend')} · ${lockedParts.includes('rider') && lockedParts.includes('bike') ? 'Rider and bike gear' : lockedParts.includes('bike') ? 'Bike gear' : 'Rider gear'}</small><div class="fp-why">Some of their gear on your PC is a copy the creator locked to another player's Steam account. MX Bikes won't load it for you, so it can't be shown here.</div><div class="fp-steps">Get your own copy from the creator (buy or download it with your account), then install that one in place of the copy you have.</div></div></div>` : '';
+    const needCount = needs.length + (lockedRow ? 1 : 0);
+    const needCard = needCount
+      ? `<div class="fp-attention"><div class="fp-attention-head">${icon('alert')}<b>Needs you</b><span class="muted">${needCount} item${needCount === 1 ? '' : 's'}</span></div>${lockedRow}${needs.map((r) => friendNeedHtml(r, outfit)).join('')}</div>` : '';
+    const synced = outfit && !needCount && !rows.some((r) => r.need?.busy || ['page', 'ready', 'waitsfor'].includes(r.item?.state));
     $('.modal-body', m).innerHTML = `<div class="fp">${head}<div data-friend-progress>${friendProgressHtml()}</div>${error ? `<div class="notice danger">${icon('alert')}<div>${esc(error)}</div></div>` : ''}${loading ? '<div class="loadmore"><div class="spinner"></div></div>' : outfit
       ? `${needCard}<div class="fp-body"><div class="fp-left"></div><div class="fp-right"><div class="fp-gear-head"><b>Equipped</b><span class="muted">shared ${esc(timeAgo(outfit.at))}</span>${synced ? `<span class="fp-chip ok">${icon('check')}All synced</span>` : ''}</div>${groups.join('') || '<div class="muted">Nothing equipped.</div>'}</div></div>`
       : '<div class="set-card muted">No outfit shared yet. Both riders need the latest CoreMX, gear sync turned on, and to add each other as friends.</div>'}</div>`;
