@@ -1395,4 +1395,14 @@ setTimeout(purgeStoredFiles, 3000).unref();
 setInterval(purgeStoredFiles, 60 * 60 * 1000).unref();
 
 server.requestTimeout = 60000;
+server.once('error', (error) => {
+  if (error && error.code === 'EADDRINUSE') {
+    console.error(`CoreMX could not start: port ${PORT} is already in use.`);
+    console.error('The online service may already be running in another window. Close the other server window, then run this file again.');
+    process.exitCode = 1;
+    return;
+  }
+  console.error('CoreMX online service failed to start:', error);
+  process.exitCode = 1;
+});
 server.listen(PORT, () => console.log(`CoreMX online service on port ${server.address().port} (data: ${DATA})${R2 ? ` · files in R2 bucket ${R2.bucket}` : ''}`));
