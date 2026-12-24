@@ -14,7 +14,7 @@ rem --publicurl: the address people reach this service on (Steam sign-in sends t
 node mxbm-server.js --port 60000 --publicurl https://coremx.app
 if errorlevel 1 (
   echo.
-  echo The server did not start. If port 60000 is already in use, the service is probably already running in another window.
+  echo The server did not start. The message above says why. If port 60000 is already in use, the service is probably already running in another window.
   echo Close the other CoreMX server window and run this file again.
 )
 pause

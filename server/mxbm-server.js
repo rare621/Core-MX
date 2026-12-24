@@ -36,7 +36,7 @@ function warnStore(size) {
   storeWarnedAt = Date.now();
   console.warn(`Synced file storage is ${Math.round(100 * size / MAX_STORE)}% full (${(size / 1073741824).toFixed(1)} of ${(MAX_STORE / 1073741824).toFixed(0)} GB). Raise --maxstore in start-server.cmd before it fills up.`);
 }
-const VERSION = 34;
+const VERSION = 35;
 const ADMIN_STEAM_ID = '76561198098586128';
 // Sign in with Steam (OpenID 2.0): Steam itself confirms which account signs in, so nobody can claim
 // someone else's Steam ID. --steamopenid points elsewhere only for tests. --openregister yes keeps the
@@ -75,18 +75,40 @@ const onlineCount = () => { const now = Date.now(), ids = new Set(); for (const 
 const MAX_BODY = 64 * 1024, MAX_RIDERS = 128, MAX_SERVERS = 3000, MAX_FRIENDS = 300;
 
 // ---------- state ----------
-let db = { users: {}, servers: {}, announcements: [], r2: {}, activity: {}, wants: {}, admins: [], catalog: {} }, cacheCleanupSafe = false;
+// Daily copies of the data file, in a folder next to it. They hold the same private data as the file itself.
+const BASE = path.basename(DATA, path.extname(DATA));
+const BACKUPS = path.join(path.dirname(DATA), `${BASE}-backups`), BACKUP_DAYS = 14;
+const isBackup = (f) => f.startsWith(`${BASE}-`) && /^\d{4}-\d{2}-\d{2}\.json$/.test(f.slice(BASE.length + 1));
+const listBackups = () => { try { return fs.readdirSync(BACKUPS).filter(isBackup).sort(); } catch { return []; } };
+let db = { users: {}, servers: {}, announcements: [], r2: {}, activity: {}, wants: {}, admins: [], catalog: {} };
+// A data file that can't be used stops the service. Starting empty instead would save that empty state
+// over everyone's accounts. Only a missing file with no backups is a first start.
 try {
-  const saved = JSON.parse(fs.readFileSync(DATA, 'utf8'));
-  if (!saved.users || typeof saved.users !== 'object' || Array.isArray(saved.users)) throw new Error('Invalid user database');
-  db = { users: {}, servers: {}, announcements: [], r2: {}, activity: {}, wants: {}, admins: [], catalog: {}, ...saved }; cacheCleanupSafe = true;
+  const saved = JSON.parse(fs.readFileSync(DATA, 'utf8').replace(/^\uFEFF/, ''));
+  if (!saved || !saved.users || typeof saved.users !== 'object' || Array.isArray(saved.users)) throw new Error('it has no user list');
+  db = { ...db, ...saved };
   if (!db.catalog || typeof db.catalog !== 'object' || Array.isArray(db.catalog)) db.catalog = {};
-} catch (error) { if (error.code === 'ENOENT') cacheCleanupSafe = true; }
+} catch (error) {
+  const missing = error.code === 'ENOENT', newest = listBackups().pop();
+  if (!missing || newest) {
+    fs.writeSync(2, [
+      `CoreMX could not start: the data file ${missing ? 'is missing' : `can't be read (${error.message})`}.`,
+      `  ${DATA}`,
+      'Nothing was changed. This file holds everyone\'s accounts, friends and saved settings.',
+      ...(newest ? [
+        `Newest backup: ${path.join(BACKUPS, newest)}`,
+        `To restore it: ${missing ? '' : 'rename the damaged file to keep it, then '}copy the backup to the path above and start the service again.`,
+        ...(missing ? ['To start over with no accounts instead, move the backups folder somewhere else first.'] : []),
+      ] : ['There are no backups yet. If another program has the file open, close it and start again. Otherwise restore your own copy of the file.']),
+      '',
+    ].join('\n'));
+    process.exit(1);
+  }
+}
 const cacheReaders = new Map();
 const { liveFiles } = require('./cache-cleanup');
 const sweepCache = require('./cache-cleanup').createCacheCleanup({ directory: FILES, users: () => db.users, busy: (sha) => cacheReaders.has(sha) || wanted(sha), inactiveMs: INACTIVE_MS }); // never a file a rider still waits for
 async function cleanCache() {
-  if (!cacheCleanupSafe) return;
   try {
     const result = await sweepCache();
     if (result?.removed) console.log(`Cache cleanup: removed ${result.removed} unused files (${(result.bytes / 1048576).toFixed(1)} MB)`);
@@ -98,18 +120,45 @@ const hostIps = new Map(); // steamId -> { ip, at } (IPv4 seen on /v1/hostip)
 let saveTimer = null;
 // Written at most 2 seconds after a change (a steady stream of changes can't postpone it forever),
 // and right away when the service is stopped (Ctrl+C, closing its window, a shutdown).
-function save() {
+function save(delay = 2000) {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    const tmp = DATA + '.tmp';
-    fs.writeFile(tmp, JSON.stringify(db), (e) => { if (!e) fs.rename(tmp, DATA, () => {}); });
-  }, 2000);
+    try { writeSafely(DATA, JSON.stringify(db)); }
+    catch (e) { console.error('Could not save, trying again in 10 seconds:', e.message); save(10000); }
+  }, delay);
+}
+// The old file is replaced only once the new one is completely on the disk, so a crash or a power cut
+// leaves one or the other. Synchronous, so two saves (or a save and a stop) can't mix in the .tmp file.
+function writeSafely(file, text) {
+  const tmp = file + '.tmp', fd = fs.openSync(tmp, 'w');
+  try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
 }
 function saveNow() {
   if (!saveTimer) return;
   clearTimeout(saveTimer); saveTimer = null;
-  try { fs.writeFileSync(DATA + '.tmp', JSON.stringify(db)); fs.renameSync(DATA + '.tmp', DATA); } catch (e) { console.error('Could not save:', e.message); }
+  for (let tries = 5; tries; tries--) {
+    try { writeSafely(DATA, JSON.stringify(db)); return; }
+    catch (e) {
+      if (tries === 1) console.error('Could not save:', e.message);
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); // e.g. a virus scanner has the file open for a moment
+    }
+  }
+}
+// One backup a day, the newest BACKUP_DAYS kept. Without any users there is nothing to back up, and
+// an empty copy must never push out a good one.
+function backup() {
+  if (!Object.keys(db.users).length) return;
+  const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const file = path.join(BACKUPS, `${BASE}-${day}.json`);
+  try {
+    if (fs.existsSync(file)) return;
+    fs.mkdirSync(BACKUPS, { recursive: true });
+    writeSafely(file, JSON.stringify(db));
+    for (const old of listBackups().slice(0, -BACKUP_DAYS)) fs.unlinkSync(path.join(BACKUPS, old));
+    console.log(`Backup saved: ${file}`);
+  } catch (e) { console.warn('Could not back up the data file:', e.message); }
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => { saveNow(); process.exit(0); });
 
@@ -1321,7 +1370,7 @@ async function uploadCheck(req, res, sha) {
 // for 2 minutes (see INACTIVE_MS).
 let r2Busy = false;
 async function r2Upkeep() {
-  if (!R2 || r2Busy || !cacheCleanupSafe) return;
+  if (!R2 || r2Busy) return;
   r2Busy = true;
   try {
     const live = liveFiles(db.users, { inactiveMs: INACTIVE_MS });
@@ -1405,4 +1454,8 @@ server.once('error', (error) => {
   console.error('CoreMX online service failed to start:', error);
   process.exitCode = 1;
 });
-server.listen(PORT, () => console.log(`CoreMX online service on port ${server.address().port} (data: ${DATA})${R2 ? ` · files in R2 bucket ${R2.bucket}` : ''}`));
+server.listen(PORT, () => {
+  console.log(`CoreMX online service on port ${server.address().port} (data: ${DATA})${R2 ? ` · files in R2 bucket ${R2.bucket}` : ''}`);
+  backup(); // only once the port is ours, so a second copy of the service never touches the data
+  setInterval(backup, 60 * 60 * 1000).unref();
+});
